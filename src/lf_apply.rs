@@ -556,6 +556,7 @@ pub(crate) fn rav1d_loopfilter_sbrow_cols<BD: BitDepth>(
     let mut lpf_y_idx = (sby << sbl2) as usize;
     let mut lpf_uv_idx = (sby << sbl2 - ss_ver) as usize;
     let frame_hdr = &***f.frame_hdr.as_ref().unwrap();
+    let has_lf_chroma = (frame_hdr.loopfilter.level_u | frame_hdr.loopfilter.level_v) != 0;
 
     // fix lpf strength at tile col boundaries
     let mut tile_col = 1;
@@ -584,7 +585,7 @@ pub(crate) fn rav1d_loopfilter_sbrow_cols<BD: BitDepth>(
             y_hmask[cmp::min(idx, lpf_y[(y - starty4) as usize] as usize)][sidx]
                 .update(|it| it | smask);
         }
-        if f.cur.p.layout != Rav1dPixelLayout::I400 {
+        if has_lf_chroma && f.cur.p.layout != Rav1dPixelLayout::I400 {
             let uv_hmask = &lflvl[x as usize].filter_uv[0][cbx4 as usize];
             for y in starty4 >> ss_ver..uv_endy4 {
                 let uv_mask: u32 = 1 << y;
@@ -620,7 +621,7 @@ pub(crate) fn rav1d_loopfilter_sbrow_cols<BD: BitDepth>(
                 y_vmask[cmp::min(idx, *a[0].tx_lpf_y.index(i as usize) as usize)][sidx]
                     .update(|it| it | smask);
             }
-            if f.cur.p.layout != Rav1dPixelLayout::I400 {
+            if has_lf_chroma && f.cur.p.layout != Rav1dPixelLayout::I400 {
                 let cw: c_uint = w.wrapping_add(ss_hor as c_uint) >> ss_hor;
                 let uv_vmask = &lflvl[x as usize].filter_uv[1][(starty4 >> ss_ver) as usize];
                 for i in 0..cw {

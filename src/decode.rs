@@ -1321,6 +1321,8 @@ fn decode_b_first_pass(
         && (bw4 > ss_hor || t.b.x & 1 != 0)
         && (bh4 > ss_ver || t.b.y & 1 != 0);
     let frame_hdr: &Rav1dFrameHeader = f.frame_hdr();
+    let has_lf_chroma =
+        has_chroma && (frame_hdr.loopfilter.level_u | frame_hdr.loopfilter.level_v) != 0;
 
     let cw4 = w4 + ss_hor >> ss_hor;
     let ch4 = h4 + ss_ver >> ss_ver;
@@ -1955,7 +1957,7 @@ fn decode_b_first_pass(
                 f.cur.p.layout,
                 &mut ta.tx_lpf_y.index_mut((bx4 as usize.., ..bw4 as usize)),
                 &mut t.l.tx_lpf_y.index_mut((by4 as usize.., ..bh4 as usize)),
-                if has_chroma {
+                if has_lf_chroma {
                     a_uv_guard = ta.tx_lpf_uv.index_mut((cbx4 as usize.., ..cbw4 as usize));
                     l_uv_guard = t.l.tx_lpf_uv.index_mut((cby4 as usize.., ..cbh4 as usize));
                     Some((&mut a_uv_guard, &mut l_uv_guard))
@@ -3111,7 +3113,7 @@ fn decode_b_first_pass(
                 f.cur.p.layout,
                 &mut ta.tx_lpf_y.index_mut((bx4 as usize.., ..bw4 as usize)),
                 &mut t.l.tx_lpf_y.index_mut((by4 as usize.., ..bh4 as usize)),
-                if has_chroma {
+                if has_lf_chroma {
                     a_uv_guard = ta.tx_lpf_uv.index_mut((cbx4 as usize.., ..cbw4 as usize));
                     l_uv_guard = t.l.tx_lpf_uv.index_mut((cby4 as usize.., ..cbh4 as usize));
                     Some((&mut *a_uv_guard, &mut *l_uv_guard))
@@ -4355,6 +4357,7 @@ pub(crate) fn rav1d_decode_tile_sbrow(
     }
 
     if f.seq_hdr().ref_frame_mvs != 0
+        && f.frame_hdr().refresh_frame_flags != 0
         && c.tc.len() > 1
         && f.frame_hdr().frame_type.is_inter_or_switch()
     {
@@ -4384,15 +4387,17 @@ pub(crate) fn rav1d_decode_tile_sbrow(
         start_y..start_y + len_y,
         &t.l.tx_lpf_y.index(start_lpf_y..start_lpf_y + len_y),
     );
-    let ss_ver = (f.cur.p.layout == Rav1dPixelLayout::I420) as c_int;
-    align_h >>= ss_ver;
-    let start_uv = (align_h * tile_col + (t.b.y >> ss_ver)) as usize;
-    let len_uv = (sb_step >> ss_ver) as usize;
-    let lpf_uv_start = ((t.b.y & 16) >> ss_ver) as usize;
-    f.lf.tx_lpf_right_edge.copy_from_slice_uv(
-        start_uv..start_uv + len_uv,
-        &t.l.tx_lpf_uv.index(lpf_uv_start..lpf_uv_start + len_uv),
-    );
+    if (f.frame_hdr().loopfilter.level_u | f.frame_hdr().loopfilter.level_v) != 0 {
+        let ss_ver = (f.cur.p.layout == Rav1dPixelLayout::I420) as c_int;
+        align_h >>= ss_ver;
+        let start_uv = (align_h * tile_col + (t.b.y >> ss_ver)) as usize;
+        let len_uv = (sb_step >> ss_ver) as usize;
+        let lpf_uv_start = ((t.b.y & 16) >> ss_ver) as usize;
+        f.lf.tx_lpf_right_edge.copy_from_slice_uv(
+            start_uv..start_uv + len_uv,
+            &t.l.tx_lpf_uv.index(lpf_uv_start..lpf_uv_start + len_uv),
+        );
+    }
 
     // error out on symbol decoder overread
     if ts_c.msac.cnt <= -15 {
@@ -4664,6 +4669,18 @@ pub(crate) fn rav1d_decode_frame_init(c: &Rav1dContext, fc: &Rav1dFrameContext) 
             c.fc.len() as u32,
         )?;
     }
+    let mut entropy_refs = 0_u8;
+    if frame_hdr.frame_type.is_inter_or_switch() {
+        for n in 0..f.rf.n_mfmvs as usize {
+            entropy_refs |= 1_u8 << f.rf.mfmv_ref[n];
+        }
+        if f.prev_segmap.is_some() {
+            entropy_refs |= 1_u8
+                .checked_shl(u32::from(frame_hdr.primary_ref_frame))
+                .unwrap_or(0);
+        }
+    }
+    f.frame_thread.entropy_refs = entropy_refs;
 
     // setup dequant tables
     init_quant_tables(&seq_hdr, &frame_hdr, frame_hdr.quant.yac, &f.dq);
@@ -4881,7 +4898,10 @@ fn rav1d_decode_frame_main(c: &Rav1dContext, f: &mut Rav1dFrameData) -> Rav1dRes
                 t.ts = tile_row * cols + col;
                 rav1d_decode_tile_sbrow(c, &mut t, f).map_err(|()| Rav1dError::InvalidArgument)?;
             }
-            if f.frame_hdr().frame_type.is_inter_or_switch() {
+            if f.seq_hdr().ref_frame_mvs != 0
+                && f.frame_hdr().refresh_frame_flags != 0
+                && f.frame_hdr().frame_type.is_inter_or_switch()
+            {
                 c.dsp
                     .refmvs
                     .save_tmvs

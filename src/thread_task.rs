@@ -596,9 +596,9 @@ fn check_tile(
         for n in t.deps_skip.get()..7 {
             'next: {
                 let lowest = if tp {
-                    // if temporal mv refs are disabled, we only need this
-                    // for the primary ref; if segmentation is disabled, we
-                    // don't even need that
+                    if (f.frame_thread.entropy_refs & (1_u8 << n)) == 0 {
+                        break 'next;
+                    }
                     p_b
                 } else {
                     // +8 is postfilter-induced delay

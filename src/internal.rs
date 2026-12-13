@@ -579,6 +579,7 @@ impl Pal {
 pub struct Rav1dFrameContextFrameThread {
     /// Indices: 0: reconstruction, 1: entropy.
     pub next_tile_row: [RelaxedAtomic<i32>; 2],
+    pub entropy_refs: u8,
 
     /// Indexed using `t.b.y * f.b4_stride + t.b.x`.
     pub b: DisjointMut<Vec<Av1Block>>,
@@ -699,6 +700,7 @@ pub(crate) struct Rav1dFrameContextFrameThreadProgress {
     pub copy_lpf: RwLock<Vec<AtomicU32>>,
 }
 
+#[repr(C, align(64))]
 pub(crate) struct Rav1dFrameContext {
     /// Index in [`Rav1dContext::fc`]
     pub index: usize,
@@ -736,7 +738,7 @@ impl Rav1dFrameContext {
 }
 
 #[derive(Default)]
-#[repr(C)]
+#[repr(C, align(64))]
 pub(crate) struct Rav1dFrameData {
     pub seq_hdr: Option<Arc<DRav1d<Rav1dSequenceHeader, Dav1dSequenceHeader>>>,
     pub frame_hdr: Option<Arc<DRav1d<Rav1dFrameHeader, Dav1dFrameHeader>>>,
