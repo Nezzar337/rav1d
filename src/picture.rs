@@ -85,7 +85,7 @@ impl Rav1dPictureParameters {
 /// The size of a (transparent) huge page on most targets.
 /// This is only a hint, so it need not be exact.
 const HUGE_PAGE_SIZE: usize = 1 << 21;
-const _: () = assert!(HUGE_PAGE_SIZE % RAV1D_PICTURE_ALIGNMENT == 0);
+const _: () = assert!(HUGE_PAGE_SIZE.is_multiple_of(RAV1D_PICTURE_ALIGNMENT));
 
 /// Hint to the OS that `buf` should be backed by huge pages if possible.
 #[cfg_attr(not(target_os = "linux"), expect(unused_variables))]
