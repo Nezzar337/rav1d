@@ -294,14 +294,6 @@ pub(crate) fn rav1d_thread_picture_alloc(
         allocator,
     )?;
 
-    rav1d_picture_copy_props(
-        &mut p.p,
-        content_light,
-        mastering_display,
-        Rav1dITUTT35::vec_to_immut(itut_t35),
-        f.tiles[0].data.m.clone(),
-    );
-
     // Don't clear these flags from `c.frame_flags` if the frame is not going to be output.
     // This way they will be added to the next visible frame too.
     let flags_mask = if (frame_hdr.show_frame != 0 || output_invisible_frames)
@@ -315,6 +307,18 @@ pub(crate) fn rav1d_thread_picture_alloc(
     *frame_flags &= flags_mask;
     p.visible = frame_hdr.show_frame != 0;
     p.showable = frame_hdr.showable_frame != 0;
+    if p.visible {
+        // Only add HDR10+ and T35 metadata when show frame flag is enabled.
+        rav1d_picture_copy_props(
+            &mut p.p,
+            content_light,
+            mastering_display,
+            Rav1dITUTT35::vec_to_immut(itut_t35),
+            f.tiles[0].data.m.clone(),
+        );
+    } else {
+        p.p.m = f.tiles[0].data.m.clone();
+    }
     p.progress = if have_frame_mt {
         Some(Default::default())
     } else {

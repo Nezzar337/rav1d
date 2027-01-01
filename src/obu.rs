@@ -1910,7 +1910,8 @@ fn parse_frame_hdr(
             return Err(Rav1dError::InvalidArgument);
         }
         size = parse_frame_size(state, seqhdr, None, frame_size_override, gb)?;
-        allow_intrabc = allow_screen_content_tools && !size.super_res.enabled && gb.get_bit();
+        allow_intrabc =
+            allow_screen_content_tools && size.width[0] == size.width[1] && gb.get_bit();
         use_ref_frame_mvs = 0;
 
         // Default initialization.
@@ -1987,7 +1988,7 @@ fn parse_frame_hdr(
     let restoration = parse_restoration(
         seqhdr,
         all_lossless,
-        size.super_res.enabled,
+        size.width[0] != size.width[1],
         allow_intrabc,
         &debug,
         gb,
@@ -2205,14 +2206,17 @@ fn parse_obus(
         props: &Rav1dDataProps,
         gb: &mut GetBits,
     ) -> Rav1dResult {
-        let hdr = parse_tile_hdr(
-            &state
+        let (hdr, n_tiles) = {
+            let tiling = &state
                 .frame_hdr
                 .as_ref()
                 .ok_or(Rav1dError::InvalidArgument)?
-                .tiling,
-            gb,
-        );
+                .tiling;
+            (
+                parse_tile_hdr(tiling, gb),
+                tiling.cols as c_int * tiling.rows as c_int,
+            )
+        };
         // Align to the next byte boundary and check for overrun.
         gb.bytealign();
         if gb.has_error() != 0 {
@@ -2223,7 +2227,7 @@ fn parse_obus(
         data.slice_in_place(gb.byte_pos()..);
         data.slice_in_place(..gb.remaining_len());
         // Ensure tile groups are in order and sane; see 6.10.1.
-        if hdr.start > hdr.end || hdr.start != state.n_tiles {
+        if hdr.start > hdr.end || hdr.start != state.n_tiles || hdr.end >= n_tiles {
             state.tiles.clear();
             state.n_tiles = 0;
             return Err(Rav1dError::InvalidArgument);
@@ -2459,7 +2463,10 @@ fn parse_obus(
                 Some(ObuMetaType::Scalability | ObuMetaType::Timecode) => {} // Ignore metadata OBUs we don't care about.
                 None => {
                     // Print a warning, but don't fail for unknown types.
-                    writeln!(c.logger, "Unknown Metadata OBU type {meta_type}");
+                    // Types 6 to 31 are "Unregistered user private", so ignore them.
+                    if meta_type > 31 {
+                        writeln!(c.logger, "Unknown Metadata OBU type {meta_type}");
+                    }
                 }
             }
         }

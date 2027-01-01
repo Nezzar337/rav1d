@@ -569,37 +569,33 @@ fn output_picture_ready(c: &Rav1dContext, state: &mut Rav1dState, drain: bool) -
 }
 
 fn drain_picture(c: &Rav1dContext, state: &mut Rav1dState, out: &mut Rav1dPicture) -> Rav1dResult {
-    let mut drained = false;
     for _ in 0..c.fc.len() {
-        let next = state.frame_thread.next;
-        let fc = &c.fc[next as usize];
         let mut task_thread_lock = c.task_thread.lock.lock();
+        let first = c.task_thread.first.load(Ordering::SeqCst);
+        let fc = &c.fc[first as usize];
         while !fc.task_thread.finished.load(Ordering::SeqCst) {
             fc.task_thread.cond.wait(&mut task_thread_lock);
         }
-        let out_delayed = &mut state.frame_thread.out_delayed[next as usize];
-        if out_delayed.p.data.is_some() || fc.task_thread.error.load(Ordering::SeqCst) != 0 {
-            let first = c.task_thread.first.load(Ordering::SeqCst);
-            if first as usize + 1 < c.fc.len() {
-                c.task_thread.first.fetch_add(1, Ordering::SeqCst);
-            } else {
-                c.task_thread.first.store(0, Ordering::SeqCst);
-            }
-            let _ = c.task_thread.reset_task_cur.compare_exchange(
-                first,
-                u32::MAX,
-                Ordering::SeqCst,
-                Ordering::SeqCst,
-            );
-            let cur = c.task_thread.cur.get();
-            if cur != 0 && (cur as usize) < c.fc.len() {
-                c.task_thread.cur.set(cur - 1);
-            }
-            drained = true;
-        } else if drained {
+        let out_delayed = &mut state.frame_thread.out_delayed[first as usize];
+        if out_delayed.p.data.is_none() && fc.task_thread.error.load(Ordering::SeqCst) == 0 {
             break;
         }
-        state.frame_thread.next = (state.frame_thread.next + 1) % c.fc.len() as u32;
+        fc.task_thread.error.store(0, Ordering::SeqCst);
+        if first as usize + 1 < c.fc.len() {
+            c.task_thread.first.fetch_add(1, Ordering::SeqCst);
+        } else {
+            c.task_thread.first.store(0, Ordering::SeqCst);
+        }
+        let _ = c.task_thread.reset_task_cur.compare_exchange(
+            first,
+            u32::MAX,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        );
+        let cur = c.task_thread.cur.get();
+        if cur != 0 && (cur as usize) < c.fc.len() {
+            c.task_thread.cur.set(cur - 1);
+        }
         drop(task_thread_lock);
         mem::take(&mut *fc.task_thread.retval.try_lock().unwrap())
             .err_or(())
@@ -674,7 +670,9 @@ pub(crate) fn rav1d_send_data(c: &Rav1dContext, in_0: &mut Rav1dData) -> Rav1dRe
     if state.in_0.data.is_some() {
         return Err(Rav1dError::TryAgain);
     }
-    state.in_0 = in_0.clone();
+    if in_0.data.is_some() {
+        state.in_0 = in_0.clone();
+    }
     let res = gen_picture(c, state);
     if res.is_ok() {
         let _ = mem::take(in_0);
@@ -764,6 +762,16 @@ pub(crate) fn rav1d_apply_grain(
     if res.is_err() {
         let _ = mem::take(out);
         return res;
+    } else if out.stride[0] != in_0.stride[0]
+        || (in_0.p.layout != crate::include::dav1d::headers::Rav1dPixelLayout::I400
+            && out.stride[1] != in_0.stride[1])
+    {
+        writeln!(
+            c.logger,
+            "Film grain output picture strides differ from the input",
+        );
+        let _ = mem::take(out);
+        return Err(Rav1dError::InvalidArgument);
     } else {
         if c.tc.len() > 1 {
             rav1d_task_delayed_fg(c, out, in_0);
@@ -855,6 +863,7 @@ pub(crate) fn rav1d_flush(c: &Rav1dContext) {
         for fc in wrapping_iter(c.fc.iter(), state.frame_thread.next as usize) {
             let _ = rav1d_decode_frame_exit(c, fc, Err(Rav1dError::Other));
             *fc.task_thread.retval.try_lock().unwrap() = None;
+            fc.task_thread.error.store(0, Ordering::Relaxed);
             let out_delayed = &mut state.frame_thread.out_delayed[fc.index];
             if out_delayed.p.frame_hdr.is_some() {
                 let _ = mem::take(out_delayed);
