@@ -4997,7 +4997,9 @@ pub(crate) fn rav1d_decode_frame(c: &Rav1dContext, fc: &Rav1dFrameContext) -> Ra
                     }
                 }
                 drop(task_thread_lock);
-                res = fc.task_thread.retval.try_lock().unwrap().err_or(());
+                if res.is_ok() {
+                    res = fc.task_thread.retval.try_lock().unwrap().err_or(());
+                }
             } else {
                 res = rav1d_decode_frame_main(c, &mut f);
                 let frame_hdr = &***f.frame_hdr.as_ref().unwrap();

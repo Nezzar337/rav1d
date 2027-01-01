@@ -142,7 +142,7 @@ fn parse_seq_hdr(
         [Rav1dSequenceHeaderOperatingParameterInfo::default(); RAV1D_MAX_OPERATING_POINTS];
     if reduced_still_picture_header != 0 {
         num_operating_points = 1;
-        operating_points[0].major_level = gb.get_bits(3) as u8;
+        operating_points[0].major_level = 2 + gb.get_bits(3) as u8;
         operating_points[0].minor_level = gb.get_bits(2) as u8;
         operating_points[0].initial_display_delay = 10;
 

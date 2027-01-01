@@ -539,11 +539,6 @@ impl SpatialScan<'_> {
 
     #[inline(never)]
     fn add_spatial_candidate(&mut self, weight: i32, b: &RefMvsBlock, col: bool) {
-        if b.mv.mv[0].is_invalid() {
-            // intra block, no intrabc
-            return;
-        }
-
         let r#ref = self.r#ref;
         let gmv = self.gmv;
         let mf_odd = b.mf & 1 != 0;
@@ -555,6 +550,9 @@ impl SpatialScan<'_> {
                     } else {
                         b.mv.mv[n]
                     };
+                    if cand_mv.is_invalid() {
+                        return;
+                    }
 
                     self.have_refmv_match[col as usize] = 1;
                     self.have_newmv_match |= b.mf as i32 >> 1;
@@ -563,6 +561,7 @@ impl SpatialScan<'_> {
                 }
             }
         } else if b.r#ref == r#ref {
+            debug_assert!(!b.mv.mv[0].is_invalid() && !b.mv.mv[1].is_invalid());
             let cand_mv = RefMvsMvPair {
                 mv: [
                     if mf_odd && gmv[0] != Mv::INVALID {
@@ -945,7 +944,7 @@ pub(crate) fn rav1d_refmvs_find(
 
     *cnt = 0;
     assert!(
-        r#ref.r#ref[0] >= 0 && r#ref.r#ref[0] <= 8 && r#ref.r#ref[1] >= -1 && r#ref.r#ref[1] <= 8
+        r#ref.r#ref[0] >= 0 && r#ref.r#ref[0] <= 7 && r#ref.r#ref[1] >= -1 && r#ref.r#ref[1] <= 7
     );
     if r#ref.r#ref[0] > 0 {
         let wm = &frame_hdr.gmv[r#ref.r#ref[0] as usize - 1];

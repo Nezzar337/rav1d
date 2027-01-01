@@ -498,6 +498,7 @@ pub(crate) fn rav1d_task_create_tile_sbrow(
 
 pub(crate) fn rav1d_task_frame_init(c: &Rav1dContext, fc: &Rav1dFrameContext) {
     fc.task_thread.init_done.store(0, Ordering::SeqCst);
+    fc.task_thread.tasks.cur_prev.set(Rav1dTaskIndex::NONE);
     let init_task = Rav1dTask::init(fc.index as c_uint);
     fc.task_thread.insert_task(c, init_task, 1);
 }
