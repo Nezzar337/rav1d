@@ -833,7 +833,7 @@ pub struct Rav1dTileStateTiling {
 }
 
 #[derive(Default)]
-#[repr(C)]
+#[repr(C, align(64))]
 pub struct Rav1dTileStateFrameThread {
     /// Offset into [`Rav1dFrameContextFrameThread::pal_idx`].
     pub pal_idx: RelaxedAtomic<u32>,
@@ -854,7 +854,7 @@ pub struct Rav1dTileStateContext {
 }
 
 #[derive(Default)]
-#[repr(C, align(32))]
+#[repr(C, align(64))]
 pub struct Rav1dTileState {
     pub context: Mutex<Rav1dTileStateContext>,
 
