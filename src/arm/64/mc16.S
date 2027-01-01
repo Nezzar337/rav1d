@@ -1487,15 +1487,15 @@ endjumptable
         smlal2          \d\().4s,  \s6\().8h,  v0.h[6]
         smlal2          \d\().4s,  \s7\().8h,  v0.h[7]
 .endm
-.macro smull_smlal_x2_head t0, t1, sr2, src, strd, d0, d1, d2, d3, r0, r1, r2, s7, s8
+.macro smull_smlal_x2_head t0, t1, sr2, src, strd, d0, d1, d2, d3, r0, r1, r2, q7, q8
         smull           \d0\().4s, \r0\().4h,  v0.h[\t0]
-        ldr             q(\s7),   [\sr2]
+        ldr             \q7,      [\sr2]
         smull2          \d1\().4s, \r0\().8h,  v0.h[\t0]
         add             \sr2,     \sr2,      \strd
         smull           \d2\().4s, \r1\().4h,  v0.h[\t0]
         prfm            pldl1keep, [\sr2, \strd]
         smull2          \d3\().4s, \r1\().8h,  v0.h[\t0]
-        ldr             q(\s8),   [\src]
+        ldr             \q8,      [\src]
         smlal           \d0\().4s, \r1\().4h,  v0.h[\t1]
         add             \src,     \src,      \strd
         smlal2          \d1\().4s, \r1\().8h,  v0.h[\t1]
@@ -1503,11 +1503,11 @@ endjumptable
         smlal           \d2\().4s, \r2\().4h,  v0.h[\t1]
         smlal2          \d3\().4s, \r2\().8h,  v0.h[\t1]
 .endm
-.macro smull_smlal_x2_load taps, sr2, src, strd, d0, d1, d2, d3, s0, s1, s2, s3, s4, s5, s6, s7, s8
+.macro smull_smlal_x2_load taps, sr2, src, strd, d0, d1, d2, d3, s0, s1, s2, s3, s4, s5, s6, s7, s8, q7, q8
 .ifc \taps, 6tap
-        smull_smlal_x2_head 1, 2, \sr2, \src, \strd, \d0, \d1, \d2, \d3, \s1, \s2, \s3, \s7, \s8
+        smull_smlal_x2_head 1, 2, \sr2, \src, \strd, \d0, \d1, \d2, \d3, \s1, \s2, \s3, \q7, \q8
 .else
-        smull_smlal_x2_head 0, 1, \sr2, \src, \strd, \d0, \d1, \d2, \d3, \s0, \s1, \s2, \s7, \s8
+        smull_smlal_x2_head 0, 1, \sr2, \src, \strd, \d0, \d1, \d2, \d3, \s0, \s1, \s2, \q7, \q8
         smlal           \d0\().4s, \s2\().4h,  v0.h[2]
         smlal2          \d1\().4s, \s2\().8h,  v0.h[2]
         smlal           \d2\().4s, \s3\().4h,  v0.h[2]
@@ -2175,11 +2175,11 @@ function L(\type\()_\taps\()_v)
 
 88:
         subs            \h,  \h,  #2
-        smull_smlal_x2_load \taps, \sr2, \src, \s_strd, v1, v2, v3, v4, v16, v17, v18, v19, v20, v21, v22, v23, v24
+        smull_smlal_x2_load \taps, \sr2, \src, \s_strd, v1, v2, v3, v4, v16, v17, v18, v19, v20, v21, v22, v23, v24, q23, q24
         shift_store_8   \type, \d_strd, v1, v2, v3, v4
         b.le            9f
         subs            \h,  \h,  #2
-        smull_smlal_x2_load \taps, \sr2, \src, \s_strd, v1, v2, v3, v4, v18, v19, v20, v21, v22, v23, v24, v25, v26
+        smull_smlal_x2_load \taps, \sr2, \src, \s_strd, v1, v2, v3, v4, v18, v19, v20, v21, v22, v23, v24, v25, v26, q25, q26
         shift_store_8   \type, \d_strd, v1, v2, v3, v4
         b.le            9f
         mov             v16.16b, v20.16b
