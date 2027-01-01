@@ -142,7 +142,7 @@ fn parse_seq_hdr(
         [Rav1dSequenceHeaderOperatingParameterInfo::default(); RAV1D_MAX_OPERATING_POINTS];
     if reduced_still_picture_header != 0 {
         num_operating_points = 1;
-        operating_points[0].major_level = gb.get_bits(3) as u8;
+        operating_points[0].major_level = 2 + gb.get_bits(3) as u8;
         operating_points[0].minor_level = gb.get_bits(2) as u8;
         operating_points[0].initial_display_delay = 10;
 
@@ -683,107 +683,75 @@ fn parse_refidx(
 ) -> Rav1dResult<[i8; RAV1D_REFS_PER_FRAME]> {
     let mut refidx = [-1; RAV1D_REFS_PER_FRAME];
     if frame_ref_short_signaling != 0 {
-        // FIXME: Nearly verbatim copy from section 7.8
         refidx[0] = gb.get_bits(3) as i8;
         refidx[3] = gb.get_bits(3) as i8;
 
-        let mut shifted_frame_offset = [0; 8];
-        let current_frame_offset = 1 << seqhdr.order_hint_n_bits - 1;
-        for i in 0..8 {
-            shifted_frame_offset[i as usize] = current_frame_offset
-                + get_poc_diff(
-                    seqhdr.order_hint_n_bits,
-                    state.refs[i as usize]
-                        .p
-                        .p
-                        .frame_hdr
-                        .as_ref()
-                        .ok_or(Rav1dError::InvalidArgument)?
-                        .frame_offset as c_int,
-                    frame_offset as c_int,
-                );
-        }
-
-        let mut used_frame = [0, 0, 0, 0, 0, 0, 0, 0];
-        used_frame[refidx[0] as usize] = 1;
-        used_frame[refidx[3] as usize] = 1;
-
-        let mut latest_frame_offset = -1;
-        for i in 0..8 {
-            let hint = shifted_frame_offset[i as usize];
-            if used_frame[i as usize] == 0
-                && hint >= current_frame_offset
-                && hint >= latest_frame_offset
-            {
-                refidx[6] = i;
-                latest_frame_offset = hint;
+        // +1 allows unconditional stores, dumping unused -1 entries into index 0.
+        let mut frame_offset_mem = [0i32; 8 + 1];
+        let mut earliest_ref = -1i8;
+        let mut earliest_offset = i32::MAX;
+        for i in 0..8i8 {
+            let refhdr = state.refs[i as usize]
+                .p
+                .p
+                .frame_hdr
+                .as_ref()
+                .ok_or(Rav1dError::InvalidArgument)?;
+            let diff = get_poc_diff(
+                seqhdr.order_hint_n_bits,
+                refhdr.frame_offset as c_int,
+                frame_offset as c_int,
+            );
+            frame_offset_mem[(i + 1) as usize] = diff;
+            if diff < earliest_offset {
+                earliest_offset = diff;
+                earliest_ref = i;
             }
         }
-        if latest_frame_offset != -1 {
-            used_frame[refidx[6] as usize] = 1;
-        }
+        frame_offset_mem[(refidx[0] + 1) as usize] = i32::MIN;
+        frame_offset_mem[(refidx[3] + 1) as usize] = i32::MIN;
+        debug_assert!(earliest_ref >= 0);
 
-        let mut earliest_frame_offset = i32::MAX;
-        for i in 0..8 {
-            let hint = shifted_frame_offset[i as usize];
-            if used_frame[i as usize] == 0
-                && hint >= current_frame_offset
-                && hint < earliest_frame_offset
-            {
-                refidx[4] = i;
-                earliest_frame_offset = hint;
+        let mut ridx = -1i8;
+        let mut latest_offset = 0i32;
+        for i in 0..8i8 {
+            let hint = frame_offset_mem[(i + 1) as usize];
+            if hint >= latest_offset {
+                latest_offset = hint;
+                ridx = i;
             }
         }
-        if earliest_frame_offset != i32::MAX {
-            used_frame[refidx[4] as usize] = 1;
-        }
+        frame_offset_mem[(ridx + 1) as usize] = i32::MIN;
+        refidx[6] = ridx;
 
-        earliest_frame_offset = i32::MAX;
-        for i in 0..8 {
-            let hint = shifted_frame_offset[i as usize];
-            if used_frame[i as usize] == 0
-                && hint >= current_frame_offset
-                && hint < earliest_frame_offset
-            {
-                refidx[5] = i;
-                earliest_frame_offset = hint;
+        for slot in &mut refidx[4..6] {
+            // Unsigned compares to handle negative values.
+            let mut earliest_off = u8::MAX as u32;
+            ridx = -1;
+            for j in 0..8i8 {
+                let hint = frame_offset_mem[(j + 1) as usize] as u32;
+                if hint < earliest_off {
+                    earliest_off = hint;
+                    ridx = j;
+                }
             }
-        }
-        if earliest_frame_offset != i32::MAX {
-            used_frame[refidx[5] as usize] = 1;
+            frame_offset_mem[(ridx + 1) as usize] = i32::MIN;
+            *slot = ridx;
         }
 
-        for i in 1..7 {
-            if refidx[i as usize] < 0 {
-                latest_frame_offset = -1;
-                for j in 0..8 {
-                    let hint = shifted_frame_offset[j as usize];
-                    if used_frame[j as usize] == 0
-                        && hint < current_frame_offset
-                        && hint >= latest_frame_offset
-                    {
-                        refidx[i as usize] = j;
-                        latest_frame_offset = hint;
+        for slot in &mut refidx[1..7] {
+            ridx = *slot;
+            if ridx < 0 {
+                let mut latest_off = !(u8::MAX as u32);
+                for j in 0..8i8 {
+                    let hint = frame_offset_mem[(j + 1) as usize] as u32;
+                    if hint >= latest_off {
+                        latest_off = hint;
+                        ridx = j;
                     }
                 }
-                if latest_frame_offset != -1 {
-                    used_frame[refidx[i as usize] as usize] = 1;
-                }
-            }
-        }
-
-        earliest_frame_offset = i32::MAX;
-        let mut r#ref = -1;
-        for i in 0..8 {
-            let hint = shifted_frame_offset[i as usize];
-            if hint < earliest_frame_offset {
-                r#ref = i;
-                earliest_frame_offset = hint;
-            }
-        }
-        for i in 0..7 {
-            if refidx[i as usize] < 0 {
-                refidx[i as usize] = r#ref;
+                frame_offset_mem[(ridx + 1) as usize] = i32::MIN;
+                *slot = if ridx >= 0 { ridx } else { earliest_ref };
             }
         }
     }

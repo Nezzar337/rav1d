@@ -627,37 +627,9 @@ fn fgy_32x32xn_rust<BD: BitDepth>(
             iclip(src.as_::<c_int>() + noise, min_value, max_value).as_::<BD::Pixel>()
         };
 
-        for y in ystart..bh {
-            let src = &*src_row_y(y);
-            let dst = &mut *dst_row_y(y);
-
-            // Non-overlapped image region (straightforward)
-            for x in xstart..bw {
-                let grain = sample_lut::<BD>(grain_lut, &offsets, false, false, false, false, x, y);
-                dst[x] = noise_y(src[x], grain);
-            }
-
-            // Special case for overlapped column
-            for x in 0..xstart {
-                let grain = sample_lut::<BD>(grain_lut, &offsets, false, false, false, false, x, y);
-                let old = sample_lut::<BD>(grain_lut, &offsets, false, false, true, false, x, y);
-                let grain = round2(old * W[x][0] + grain * W[x][1], 5);
-                let grain = iclip(grain, grain_min, grain_max);
-                dst[x] = noise_y(src[x], grain);
-            }
-        }
         for y in 0..ystart {
             let src = &*src_row_y(y);
             let dst = &mut *dst_row_y(y);
-
-            // Special case for overlapped row (sans corner)
-            for x in xstart..bw {
-                let grain = sample_lut::<BD>(grain_lut, &offsets, false, false, false, false, x, y);
-                let old = sample_lut::<BD>(grain_lut, &offsets, false, false, false, true, x, y);
-                let grain = round2(old * W[y][0] + grain * W[y][1], 5);
-                let grain = iclip(grain, grain_min, grain_max);
-                dst[x] = noise_y(src[x], grain);
-            }
 
             // Special case for doubly-overlapped corner
             for x in 0..xstart {
@@ -676,6 +648,34 @@ fn fgy_32x32xn_rust<BD: BitDepth>(
                 let grain = iclip(grain, grain_min, grain_max);
                 let grain = round2(top * W[y][0] + grain * W[y][1], 5);
                 let grain = iclip(grain, grain_min, grain_max);
+                dst[x] = noise_y(src[x], grain);
+            }
+
+            // Special case for overlapped row (sans corner)
+            for x in xstart..bw {
+                let grain = sample_lut::<BD>(grain_lut, &offsets, false, false, false, false, x, y);
+                let old = sample_lut::<BD>(grain_lut, &offsets, false, false, false, true, x, y);
+                let grain = round2(old * W[y][0] + grain * W[y][1], 5);
+                let grain = iclip(grain, grain_min, grain_max);
+                dst[x] = noise_y(src[x], grain);
+            }
+        }
+        for y in ystart..bh {
+            let src = &*src_row_y(y);
+            let dst = &mut *dst_row_y(y);
+
+            // Special case for overlapped column
+            for x in 0..xstart {
+                let grain = sample_lut::<BD>(grain_lut, &offsets, false, false, false, false, x, y);
+                let old = sample_lut::<BD>(grain_lut, &offsets, false, false, true, false, x, y);
+                let grain = round2(old * W[x][0] + grain * W[x][1], 5);
+                let grain = iclip(grain, grain_min, grain_max);
+                dst[x] = noise_y(src[x], grain);
+            }
+
+            // Non-overlapped image region (straightforward)
+            for x in xstart..bw {
+                let grain = sample_lut::<BD>(grain_lut, &offsets, false, false, false, false, x, y);
                 dst[x] = noise_y(src[x], grain);
             }
         }
@@ -786,39 +786,10 @@ fn fguv_32x32xn_rust<BD: BitDepth>(
             iclip(src.as_::<c_int>() + noise, min_value, max_value).as_::<BD::Pixel>()
         };
 
-        for y in ystart..bh {
-            let luma = &*luma_row_uv(y);
-            let src = &*src_row_uv(y);
-            let dst = &mut *dst_row_uv(y);
-
-            // Non-overlapped image region (straightforward)
-            for x in xstart..bw {
-                let grain = sample_lut::<BD>(grain_lut, &offsets, is_sx, is_sy, false, false, x, y);
-                dst[x] = noise_uv(src[x], grain, &luma[x << sx..]);
-            }
-
-            // Special case for overlapped column
-            for x in 0..xstart {
-                let grain = sample_lut::<BD>(grain_lut, &offsets, is_sx, is_sy, false, false, x, y);
-                let old = sample_lut::<BD>(grain_lut, &offsets, is_sx, is_sy, true, false, x, y);
-                let grain = round2(old * W[sx][x][0] + grain * W[sx][x][1], 5);
-                let grain = iclip(grain, grain_min, grain_max);
-                dst[x] = noise_uv(src[x], grain, &luma[x << sx..]);
-            }
-        }
         for y in 0..ystart {
             let luma = &*luma_row_uv(y);
             let src = &*src_row_uv(y);
             let dst = &mut *dst_row_uv(y);
-
-            // Special case for overlapped row (sans corner)
-            for x in xstart..bw {
-                let grain = sample_lut::<BD>(grain_lut, &offsets, is_sx, is_sy, false, false, x, y);
-                let old = sample_lut::<BD>(grain_lut, &offsets, is_sx, is_sy, false, true, x, y);
-                let grain = round2(old * W[sy][y][0] + grain * W[sy][y][1], 5);
-                let grain = iclip(grain, grain_min, grain_max);
-                dst[x] = noise_uv(src[x], grain, &luma[x << sx..]);
-            }
 
             // Special case for doubly-overlapped corner
             for x in 0..xstart {
@@ -837,6 +808,35 @@ fn fguv_32x32xn_rust<BD: BitDepth>(
                 let grain = iclip(grain, grain_min, grain_max);
                 let grain = round2(top * W[sy][y][0] + grain * W[sy][y][1], 5);
                 let grain = iclip(grain, grain_min, grain_max);
+                dst[x] = noise_uv(src[x], grain, &luma[x << sx..]);
+            }
+
+            // Special case for overlapped row (sans corner)
+            for x in xstart..bw {
+                let grain = sample_lut::<BD>(grain_lut, &offsets, is_sx, is_sy, false, false, x, y);
+                let old = sample_lut::<BD>(grain_lut, &offsets, is_sx, is_sy, false, true, x, y);
+                let grain = round2(old * W[sy][y][0] + grain * W[sy][y][1], 5);
+                let grain = iclip(grain, grain_min, grain_max);
+                dst[x] = noise_uv(src[x], grain, &luma[x << sx..]);
+            }
+        }
+        for y in ystart..bh {
+            let luma = &*luma_row_uv(y);
+            let src = &*src_row_uv(y);
+            let dst = &mut *dst_row_uv(y);
+
+            // Special case for overlapped column
+            for x in 0..xstart {
+                let grain = sample_lut::<BD>(grain_lut, &offsets, is_sx, is_sy, false, false, x, y);
+                let old = sample_lut::<BD>(grain_lut, &offsets, is_sx, is_sy, true, false, x, y);
+                let grain = round2(old * W[sx][x][0] + grain * W[sx][x][1], 5);
+                let grain = iclip(grain, grain_min, grain_max);
+                dst[x] = noise_uv(src[x], grain, &luma[x << sx..]);
+            }
+
+            // Non-overlapped image region (straightforward)
+            for x in xstart..bw {
+                let grain = sample_lut::<BD>(grain_lut, &offsets, is_sx, is_sy, false, false, x, y);
                 dst[x] = noise_uv(src[x], grain, &luma[x << sx..]);
             }
         }

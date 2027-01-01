@@ -712,6 +712,7 @@ fn decode_coefs<BD: BitDepth>(
         );
     }
     let eob = if eob_bin > 1 {
+        let eob_bin = eob_bin - 2;
         let eob_hi_bit_cdf =
             &mut ts_c.cdf.coef.eob_hi_bit[t_dim.ctx as usize][chroma][eob_bin as usize];
         let eob_hi_bit = rav1d_msac_decode_bool_adapt(&mut ts_c.msac, eob_hi_bit_cdf) as u32;
@@ -722,8 +723,8 @@ fn decode_coefs<BD: BitDepth>(
             );
         }
         // Computed as `u32` to avoid 16-bit immediates (length-changing prefixes).
-        let eob = ((eob_hi_bit | 2) << (eob_bin - 2))
-            | rav1d_msac_decode_bools(&mut ts_c.msac, eob_bin - 2) as u32;
+        let eob =
+            ((eob_hi_bit | 2) << eob_bin) | rav1d_msac_decode_bools(&mut ts_c.msac, eob_bin) as u32;
         if dbg {
             println!("Post-eob[{}]: r={}", eob, ts_c.msac.rng);
         }
@@ -1186,7 +1187,7 @@ fn decode_coefs<BD: BitDepth>(
         });
     } else {
         dc_sign_ctx = get_dc_sign_ctx(tx, a, l) as c_int;
-        let dc_sign_cdf = &mut ts_c.cdf.coef.dc_sign[chroma][dc_sign_ctx as usize];
+        let dc_sign_cdf = &mut ts_c.cdf.m.dc_sign[chroma][dc_sign_ctx as usize];
         dc_sign = rav1d_msac_decode_bool_adapt(&mut ts_c.msac, dc_sign_cdf) as c_int;
         if dbg {
             println!(
@@ -1939,20 +1940,26 @@ fn mc_unscaled<BD: BitDepth>(
     let h_blk = bh4 * v_mul;
     let mx_nz = (mx != 0) as c_int;
     let my_nz = (my != 0) as c_int;
+    let pre = if filter_2d == Filter2d::Bilinear {
+        0
+    } else {
+        3
+    };
+    let post = pre + 1;
     // Not short-circuiting, as all conditions are evaluated (as `false`) in the common case.
-    let r#ref = if (dx < mx_nz * 3)
-        | (dy < my_nz * 3)
-        | (dx + w_blk + mx_nz * 4 > w)
-        | (dy + h_blk + my_nz * 4 > h)
+    let r#ref = if (dx < mx_nz * pre)
+        | (dy < my_nz * pre)
+        | (dx + w_blk + mx_nz * post > w)
+        | (dy + h_blk + my_nz * post > h)
     {
         let emu_edge_buf = emu_edge.buf_mut::<BD>();
         f.dsp.mc.emu_edge.call::<BD>(
-            (bw4 * h_mul + (mx != 0) as c_int * 7) as intptr_t,
-            (bh4 * v_mul + (my != 0) as c_int * 7) as intptr_t,
+            (bw4 * h_mul + mx_nz * (pre + post)) as intptr_t,
+            (bh4 * v_mul + my_nz * (pre + post)) as intptr_t,
             w as intptr_t,
             h as intptr_t,
-            (dx - (mx != 0) as c_int * 3) as intptr_t,
-            (dy - (my != 0) as c_int * 3) as intptr_t,
+            (dx - mx_nz * pre) as intptr_t,
+            (dy - my_nz * pre) as intptr_t,
             emu_edge_buf,
             192,
             &ref_data[pl],
@@ -1960,7 +1967,7 @@ fn mc_unscaled<BD: BitDepth>(
         let stride = 192;
         Rav1dPictureDataComponentOffset {
             data: &Rav1dPictureDataComponent::wrap_buf::<BD>(emu_edge_buf, stride),
-            offset: stride * (my != 0) as usize * 3 + (mx != 0) as usize * 3,
+            offset: stride * my_nz as usize * pre as usize + mx_nz as usize * pre as usize,
         }
     } else {
         let r#ref = &ref_data[pl];
@@ -4051,7 +4058,6 @@ pub(crate) fn rav1d_filter_sbrow_deblock_rows<BD: BitDepth>(
     let p = f.cur.lf_offsets::<BD>(y);
     let seq_hdr = &***f.seq_hdr.as_ref().unwrap();
     let sb128 = seq_hdr.sb128;
-    let cdef = seq_hdr.cdef;
     let mask_offset = (sby >> (sb128 == 0) as c_int) * f.sb128w;
     let frame_hdr = &***f.frame_hdr.as_ref().unwrap();
     if c.inloop_filters.contains(Rav1dInloopFilterType::DEBLOCK)
@@ -4059,7 +4065,7 @@ pub(crate) fn rav1d_filter_sbrow_deblock_rows<BD: BitDepth>(
     {
         rav1d_loopfilter_sbrow_rows::<BD>(f, p, mask_offset as usize, sby);
     }
-    if cdef != 0 || !f.lf.restore_planes.is_empty() {
+    if f.lf.cdef_planes != 0 || !f.lf.restore_planes.is_empty() {
         // Store loop filtered pixels required by CDEF / LR.
         rav1d_copy_lpf::<BD>(c, f, p, sby);
     }
@@ -4071,9 +4077,7 @@ pub(crate) fn rav1d_filter_sbrow_cdef<BD: BitDepth>(
     tc: &mut Rav1dTaskContext,
     sby: c_int,
 ) {
-    if !c.inloop_filters.contains(Rav1dInloopFilterType::CDEF) {
-        return;
-    }
+    debug_assert!(c.inloop_filters.contains(Rav1dInloopFilterType::CDEF));
 
     let sbsz = f.sb_step;
     let y = sby * sbsz * 4;
@@ -4159,8 +4163,7 @@ pub(crate) fn rav1d_filter_sbrow<BD: BitDepth>(
 ) {
     rav1d_filter_sbrow_deblock_cols::<BD>(c, f, t, sby);
     rav1d_filter_sbrow_deblock_rows::<BD>(c, f, t, sby);
-    let seq_hdr = &***f.seq_hdr.as_ref().unwrap();
-    if seq_hdr.cdef != 0 {
+    if f.lf.cdef_planes != 0 {
         rav1d_filter_sbrow_cdef::<BD>(c, f, t, sby);
     }
     let frame_hdr = &***f.frame_hdr.as_ref().unwrap();

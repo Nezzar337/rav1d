@@ -32,8 +32,8 @@ use rav1d::include::dav1d::headers::{
 };
 use rav1d::include::dav1d::picture::{Dav1dPicAllocator, Dav1dPicture};
 use rav1d::{
-    dav1d_close, dav1d_flush, dav1d_get_picture, dav1d_open, dav1d_parse_sequence_header,
-    dav1d_picture_unref, dav1d_send_data, dav1d_version,
+    dav1d_close, dav1d_data_unref, dav1d_flush, dav1d_get_picture, dav1d_open,
+    dav1d_parse_sequence_header, dav1d_picture_unref, dav1d_send_data, dav1d_version,
 };
 
 use crate::compat::stdio::stderr;
@@ -129,7 +129,7 @@ unsafe fn decode_rand(
         if res != 0 {
             break;
         }
-        if input_read(in_0, data) != 0 || (*data).sz == 0 {
+        if (*data).sz == 0 && (input_read(in_0, data) != 0 || (*data).sz == 0) {
             break;
         }
         i += 1;
@@ -149,7 +149,7 @@ unsafe fn decode_all(
         if res != 0 {
             break;
         }
-        if !(input_read(in_0, data) == 0 && (*data).sz > 0) {
+        if !((*data).sz > 0 || (input_read(in_0, data) == 0 && (*data).sz > 0)) {
             break;
         }
     }
@@ -235,6 +235,7 @@ unsafe fn seek(
         }; 32],
     };
     loop {
+        dav1d_data_unref(NonNull::new(data));
         res = input_read(in_0, data);
         if res != 0 {
             break;
@@ -328,14 +329,15 @@ unsafe fn main_0(argc: c_int, argv: *const *mut c_char) -> c_int {
         &mut total,
         i_timebase.as_mut_ptr(),
     ) < 0
-        || i_timebase[0] == 0
-        || i_timebase[1] == 0
-        || i_fps[0] == 0
-        || i_fps[1] == 0
     {
         return libc::EXIT_SUCCESS;
     }
+    if i_timebase[0] == 0 || i_timebase[1] == 0 || i_fps[0] == 0 || i_fps[1] == 0 {
+        input_close(in_0);
+        return libc::EXIT_SUCCESS;
+    }
     if dav1d_open(NonNull::new(&mut c), NonNull::new(&mut lib_settings)).0 != 0 {
+        input_close(in_0);
         return libc::EXIT_FAILURE;
     }
     timebase = i_timebase[1] as c_double / i_timebase[0] as c_double;
@@ -434,7 +436,8 @@ unsafe fn main_0(argc: c_int, argv: *const *mut c_char) -> c_int {
                                 (total.wrapping_sub(shift) as c_double * spf * 1000000000.0f64)
                                     .round() as u64,
                                 &mut data,
-                            ) != 0)
+                            ) != 0
+                                && shift < total)
                             {
                                 break;
                             }
@@ -470,6 +473,7 @@ unsafe fn main_0(argc: c_int, argv: *const *mut c_char) -> c_int {
             }
         }
     }
+    dav1d_data_unref(NonNull::new(&mut data));
     input_close(in_0);
     dav1d_close(NonNull::new(&mut c));
     return libc::EXIT_SUCCESS;

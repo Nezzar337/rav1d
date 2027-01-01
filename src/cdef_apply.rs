@@ -42,21 +42,25 @@ fn backup2lines<BD: BitDepth>(
     dst_off: [usize; 3],
     src: [Rav1dPictureDataComponentOffset; 3],
     layout: Rav1dPixelLayout,
+    flag: Backup2x8Flags,
 ) {
-    let y_stride = src[0].pixel_stride::<BD>();
-    let y_len = 2 * y_stride.unsigned_abs();
-    let y_strides = if y_stride < 0 { 1 } else { 0 };
-    let y_src = src[0] + (6 + y_strides) * y_stride;
-    let y_dst_offset = dst_off[0].wrapping_add_signed(y_strides * y_stride);
-    BD::pixel_copy(
-        &mut dst_buf.mut_slice_as((y_dst_offset.., ..y_len)),
-        &y_src.slice::<BD>(y_len),
-        y_len,
-    );
+    if flag.contains(Backup2x8Flags::Y) {
+        let y_stride = src[0].pixel_stride::<BD>();
+        let y_len = 2 * y_stride.unsigned_abs();
+        let y_strides = if y_stride < 0 { 1 } else { 0 };
+        let y_src = src[0] + (6 + y_strides) * y_stride;
+        let y_dst_offset = dst_off[0].wrapping_add_signed(y_strides * y_stride);
+        BD::pixel_copy(
+            &mut dst_buf.mut_slice_as((y_dst_offset.., ..y_len)),
+            &y_src.slice::<BD>(y_len),
+            y_len,
+        );
+    }
 
-    if layout == Rav1dPixelLayout::I400 {
+    if !flag.contains(Backup2x8Flags::UV) {
         return;
     }
+    debug_assert_ne!(layout, Rav1dPixelLayout::I400);
 
     for pl in 1..3 {
         let uv_stride = src[pl].pixel_stride::<BD>();
@@ -207,8 +211,65 @@ pub(crate) fn rav1d_cdef_brow<BD: BitDepth>(
                 f.lf.cdef_line[!tf as usize][2]
                     .wrapping_add_signed(have_tt as isize * sby as isize * 8 * uv_stride),
             ];
-            backup2lines::<BD>(&f.lf.cdef_line_buf, cdef_top_bak, ptrs, layout);
+            debug_assert_ne!(f.lf.cdef_planes, 0);
+            debug_assert_eq!(Backup2x8Flags::Y.bits(), 1);
+            debug_assert_eq!(Backup2x8Flags::UV.bits(), 2);
+            let frame_backup_flag = Backup2x8Flags::from_bits_truncate(f.lf.cdef_planes);
+            backup2lines::<BD>(
+                &f.lf.cdef_line_buf,
+                cdef_top_bak,
+                ptrs,
+                layout,
+                frame_backup_flag,
+            );
         }
+
+        let top_base = if have_tt && sbrow_start && by == by_start {
+            let (data, line, offsets) = if resize {
+                (&f.lf.cdef_line_buf, (sby - 1) * 4, &f.lf.cdef_lpf_line)
+            } else {
+                (&f.lf.lr_line_buf, sby * (4 << sb128) - 4, &f.lf.lr_lpf_line)
+            };
+            (
+                data,
+                [
+                    offsets[0].wrapping_add_signed(line as isize * y_stride),
+                    offsets[1].wrapping_add_signed(line as isize * uv_stride),
+                    offsets[2].wrapping_add_signed(line as isize * uv_stride),
+                ],
+            )
+        } else {
+            let tt_off = have_tt as isize * sby as isize;
+            (
+                &f.lf.cdef_line_buf,
+                [
+                    f.lf.cdef_line[tf as usize][0].wrapping_add_signed(tt_off * 4 * y_stride),
+                    f.lf.cdef_line[tf as usize][1].wrapping_add_signed(tt_off * 8 * uv_stride),
+                    f.lf.cdef_line[tf as usize][2].wrapping_add_signed(tt_off * 8 * uv_stride),
+                ],
+            )
+        };
+        let bot_lpf_base = if have_tt && !sbrow_start && by + 2 >= by_end {
+            let (data, line, offsets) = if resize {
+                (&f.lf.cdef_line_buf, sby * 4 + 2, &f.lf.cdef_lpf_line)
+            } else {
+                (
+                    &f.lf.lr_line_buf,
+                    sby * (4 << sb128) + 4 * sb128 as c_int + 2,
+                    &f.lf.lr_lpf_line,
+                )
+            };
+            Some((
+                data,
+                [
+                    offsets[0].wrapping_add_signed(line as isize * y_stride),
+                    offsets[1].wrapping_add_signed(line as isize * uv_stride),
+                    offsets[2].wrapping_add_signed(line as isize * uv_stride),
+                ],
+            ))
+        } else {
+            None
+        };
 
         // Bounds check the rows that `backup2x8` reads from once per row of blocks.
         let uv_h = if layout == Rav1dPixelLayout::I400 {
@@ -225,7 +286,6 @@ pub(crate) fn rav1d_cdef_brow<BD: BitDepth>(
         edges.remove(CdefEdgeFlags::HAVE_LEFT);
         edges.insert(CdefEdgeFlags::HAVE_RIGHT);
         let mut prev_flag = Backup2x8Flags::empty();
-        let mut last_skip = true;
         let mut sbx = 0;
         loop {
             // Skip superblocks without CDEF in a tight loop,
@@ -243,7 +303,7 @@ pub(crate) fn rav1d_cdef_brow<BD: BitDepth>(
                 {
                     break Some((lflvl, cdef_idx));
                 }
-                last_skip = true;
+                prev_flag = Backup2x8Flags::empty();
                 sbx += 1;
             };
             let Some((lflvl, cdef_idx)) = found else {
@@ -291,7 +351,7 @@ pub(crate) fn rav1d_cdef_brow<BD: BitDepth>(
                     blocks &= blocks - 1;
                     if bx != next_bx {
                         // There were skipped blocks in between.
-                        last_skip = true;
+                        prev_flag = Backup2x8Flags::empty();
                         edges.insert(CdefEdgeFlags::HAVE_LEFT);
                     }
                     if bx + 2 >= bw {
@@ -307,11 +367,7 @@ pub(crate) fn rav1d_cdef_brow<BD: BitDepth>(
                             ptrs[1] + (x_off >> ss_hor) as usize,
                             ptrs[2] + (x_off >> ss_hor) as usize,
                         ];
-                        let do_left = if last_skip {
-                            flag
-                        } else {
-                            (prev_flag ^ flag) & flag
-                        };
+                        let do_left = (prev_flag ^ flag) & flag;
                         prev_flag = flag;
                         if !do_left.is_empty() && edges.contains(CdefEdgeFlags::HAVE_LEFT) {
                             // we didn't backup the prefilter data because it wasn't
@@ -342,70 +398,30 @@ pub(crate) fn rav1d_cdef_brow<BD: BitDepth>(
                             0
                         };
 
-                        let top_bot = if !have_tt {
-                            None
-                        } else if sbrow_start && by == by_start {
-                            let top = if resize {
-                                WithOffset {
-                                    data: &f.lf.cdef_line_buf,
-                                    offset: f.lf.cdef_lpf_line[0],
-                                } + ((sby - 1) * 4) as isize * y_stride
-                                    + (bx * 4) as isize
-                            } else {
-                                WithOffset {
-                                    data: &f.lf.lr_line_buf,
-                                    offset: f.lf.lr_lpf_line[0],
-                                } + (sby * (4 << sb128) - 4) as isize * y_stride
-                                    + (bx * 4) as isize
-                            };
-                            let bottom = bptrs[0] + (8 * y_stride);
-                            Some((top, WithOffset::pic(bottom)))
-                        } else if !sbrow_start && by + 2 >= by_end {
-                            let top = WithOffset {
-                                data: &f.lf.cdef_line_buf,
-                                offset: f.lf.cdef_line[tf as usize][0],
-                            } + (sby * 4) as isize * y_stride
-                                + (bx * 4) as isize;
-                            let buf = if resize {
-                                WithOffset {
-                                    data: &f.lf.cdef_line_buf,
-                                    offset: f.lf.cdef_lpf_line[0],
-                                } + (sby * 4 + 2) as isize * y_stride
-                                    + (bx * 4) as isize
-                            } else {
-                                let line = sby * (4 << sb128) + 4 * sb128 as c_int + 2;
-                                WithOffset {
-                                    data: &f.lf.lr_line_buf,
-                                    offset: f.lf.lr_lpf_line[0],
-                                } + line as isize * y_stride
-                                    + (bx * 4) as isize
-                            };
-                            Some((
-                                top,
-                                WithOffset {
-                                    data: PicOrBuf::Buf(WithStride {
-                                        buf: buf.data,
-                                        stride: y_stride,
-                                    }),
-                                    offset: buf.offset,
-                                },
-                            ))
+                        let x_y = (bx * 4) as isize;
+                        let x_uv = (bx * 4 >> ss_hor) as isize;
+                        let top = WithOffset {
+                            data: top_base.0,
+                            offset: top_base.1[0].wrapping_add_signed(x_y),
+                        };
+                        let bot = if let Some((buf, bot_offs)) = bot_lpf_base {
+                            WithOffset {
+                                data: PicOrBuf::Buf(WithStride {
+                                    buf,
+                                    stride: y_stride,
+                                }),
+                                offset: bot_offs[0].wrapping_add_signed(x_y),
+                            }
                         } else {
-                            None
+                            WithOffset::pic(bptrs[0] + (8 * y_stride))
                         };
 
-                        let (top, bot) = top_bot.unwrap_or_else(|| {
-                            let top = WithOffset {
-                                data: &f.lf.cdef_line_buf,
-                                offset: f.lf.cdef_line[tf as usize][0],
-                            } + have_tt as isize * (sby * 4) as isize * y_stride
-                                + (bx * 4) as isize;
-                            let bottom = bptrs[0] + (8 * y_stride);
-                            (top, WithOffset::pic(bottom))
-                        });
-
-                        if y_pri_lvl != 0 {
-                            let adj_y_pri_lvl = adjust_strength(y_pri_lvl, variance);
+                        if y_lvl != 0 {
+                            let adj_y_pri_lvl = if y_pri_lvl != 0 {
+                                adjust_strength(y_pri_lvl, variance)
+                            } else {
+                                0
+                            };
                             if adj_y_pri_lvl != 0 || y_sec_lvl != 0 {
                                 cdef_fb_y.call::<BD>(
                                     bptrs[0],
@@ -414,25 +430,12 @@ pub(crate) fn rav1d_cdef_brow<BD: BitDepth>(
                                     bot,
                                     adj_y_pri_lvl,
                                     y_sec_lvl,
-                                    dir,
+                                    if y_pri_lvl != 0 { dir } else { 0 },
                                     damping,
                                     edges,
                                     bd,
                                 );
                             }
-                        } else if y_sec_lvl != 0 {
-                            cdef_fb_y.call::<BD>(
-                                bptrs[0],
-                                &lr_bak[bit as usize][0],
-                                top,
-                                bot,
-                                0,
-                                y_sec_lvl,
-                                0,
-                                damping,
-                                edges,
-                                bd,
-                            );
                         }
                         if uv_lvl != 0 {
                             if !(layout != Rav1dPixelLayout::I400) {
@@ -444,68 +447,21 @@ pub(crate) fn rav1d_cdef_brow<BD: BitDepth>(
                                 0
                             };
                             for pl in 1..=2 {
-                                let top_bot = if !have_tt {
-                                    None
-                                } else if sbrow_start && by == by_start {
-                                    let top = if resize {
-                                        WithOffset {
-                                            data: &f.lf.cdef_line_buf,
-                                            offset: f.lf.cdef_lpf_line[pl],
-                                        } + ((sby - 1) * 4) as isize * uv_stride
-                                            + (bx * 4 >> ss_hor) as isize
-                                    } else {
-                                        let line = sby * (4 << sb128) - 4;
-                                        WithOffset {
-                                            data: &f.lf.lr_line_buf,
-                                            offset: f.lf.lr_lpf_line[pl],
-                                        } + line as isize * uv_stride
-                                            + (bx * 4 >> ss_hor) as isize
-                                    };
-                                    let bottom = bptrs[pl] + ((8 >> ss_ver) * uv_stride);
-                                    Some((top, WithOffset::pic(bottom)))
-                                } else if !sbrow_start && by + 2 >= by_end {
-                                    let top = WithOffset {
-                                        data: &f.lf.cdef_line_buf,
-                                        offset: f.lf.cdef_line[tf as usize][pl],
-                                    } + (sby * 8) as isize * uv_stride
-                                        + (bx * 4 >> ss_hor) as isize;
-                                    let buf = if resize {
-                                        WithOffset {
-                                            data: &f.lf.cdef_line_buf,
-                                            offset: f.lf.cdef_lpf_line[pl],
-                                        } + (sby * 4 + 2) as isize * uv_stride
-                                            + (bx * 4 >> ss_hor) as isize
-                                    } else {
-                                        let line = sby * (4 << sb128) + 4 * sb128 as c_int + 2;
-                                        WithOffset {
-                                            data: &f.lf.lr_line_buf,
-                                            offset: f.lf.lr_lpf_line[pl],
-                                        } + line as isize * uv_stride
-                                            + (bx * 4 >> ss_hor) as isize
-                                    };
-                                    Some((
-                                        top,
-                                        WithOffset {
-                                            data: PicOrBuf::Buf(WithStride {
-                                                buf: buf.data,
-                                                stride: uv_stride,
-                                            }),
-                                            offset: buf.offset,
-                                        },
-                                    ))
-                                } else {
-                                    None
+                                let top = WithOffset {
+                                    data: top_base.0,
+                                    offset: top_base.1[pl].wrapping_add_signed(x_uv),
                                 };
-
-                                let (top, bot) = top_bot.unwrap_or_else(|| {
-                                    let top = WithOffset {
-                                        data: &f.lf.cdef_line_buf,
-                                        offset: f.lf.cdef_line[tf as usize][pl],
-                                    } + have_tt as isize * (sby * 8) as isize * uv_stride
-                                        + (bx * 4 >> ss_hor) as isize;
-                                    let bottom = bptrs[pl] + ((8 >> ss_ver) * uv_stride);
-                                    (top, WithOffset::pic(bottom))
-                                });
+                                let bot = if let Some((buf, bot_offs)) = bot_lpf_base {
+                                    WithOffset {
+                                        data: PicOrBuf::Buf(WithStride {
+                                            buf,
+                                            stride: uv_stride,
+                                        }),
+                                        offset: bot_offs[pl].wrapping_add_signed(x_uv),
+                                    }
+                                } else {
+                                    WithOffset::pic(bptrs[pl] + ((8 >> ss_ver) * uv_stride))
+                                };
 
                                 cdef_fb_uv.call::<BD>(
                                     bptrs[pl],
@@ -522,13 +478,12 @@ pub(crate) fn rav1d_cdef_brow<BD: BitDepth>(
                             }
                         }
                         bit = !bit;
-                        last_skip = false;
                         next_bx = bx + 2;
                         edges.insert(CdefEdgeFlags::HAVE_LEFT);
                     }
                 }
                 if next_bx < bx_end {
-                    last_skip = true;
+                    prev_flag = Backup2x8Flags::empty();
                 }
             }
             edges.insert(CdefEdgeFlags::HAVE_LEFT);

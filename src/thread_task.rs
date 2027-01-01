@@ -416,8 +416,7 @@ fn merge_pending(c: &Rav1dContext) -> c_int {
 fn create_filter_sbrow(fc: &Rav1dFrameContext, f: &Rav1dFrameData, pass: c_int) -> Rav1dResult {
     let frame_hdr = &***f.frame_hdr.as_ref().unwrap();
     let has_deblock = (frame_hdr.loopfilter.level_y != [0; 2]) as c_int;
-    let seq_hdr = &***f.seq_hdr.as_ref().unwrap();
-    let has_cdef = seq_hdr.cdef;
+    let has_cdef = f.lf.cdef_planes;
     let has_resize = (frame_hdr.size.width[0] != frame_hdr.size.width[1]) as c_int;
     let has_lr = !f.lf.restore_planes.is_empty();
     if pass & 1 != 0 {
@@ -498,6 +497,7 @@ pub(crate) fn rav1d_task_create_tile_sbrow(
 
 pub(crate) fn rav1d_task_frame_init(c: &Rav1dContext, fc: &Rav1dFrameContext) {
     fc.task_thread.init_done.store(0, Ordering::SeqCst);
+    fc.task_thread.tasks.cur_prev.set(Rav1dTaskIndex::NONE);
     let init_task = Rav1dTask::init(fc.index as c_uint);
     fc.task_thread.insert_task(c, init_task, 1);
 }
@@ -1254,7 +1254,6 @@ pub fn rav1d_worker_task(task_thread: Arc<Rav1dTaskContextTaskThread>) {
                             (f.bd_fn().filter_sbrow_deblock_rows)(c, &f, &mut tc, sby);
                         }
                         // signal deblock progress
-                        let seq_hdr = &***f.seq_hdr.as_ref().unwrap();
                         let frame_hdr = &***f.frame_hdr.as_ref().unwrap();
                         if frame_hdr.loopfilter.level_y != [0; 2] {
                             drop(f);
@@ -1267,7 +1266,7 @@ pub fn rav1d_worker_task(task_thread: Arc<Rav1dTaskContextTaskThread>) {
                             if signal_once(&ttd.cond_signaled) {
                                 ttd.cond.notify_one();
                             }
-                        } else if seq_hdr.cdef != 0 || !f.lf.restore_planes.is_empty() {
+                        } else if f.lf.cdef_planes != 0 || !f.lf.restore_planes.is_empty() {
                             drop(f);
                             let copy_lpf = fc.frame_thread_progress.copy_lpf.try_read().unwrap();
                             copy_lpf[(sby >> 5) as usize]
@@ -1296,8 +1295,7 @@ pub fn rav1d_worker_task(task_thread: Arc<Rav1dTaskContextTaskThread>) {
                     }
                     TaskType::Cdef => {
                         let f = fc.data.try_read().unwrap();
-                        let seq_hdr = &***f.seq_hdr.as_ref().unwrap();
-                        if seq_hdr.cdef != 0 {
+                        if f.lf.cdef_planes != 0 {
                             if fc.task_thread.error.load(Ordering::SeqCst) == 0 {
                                 (f.bd_fn().filter_sbrow_cdef)(c, &f, &mut tc, sby);
                             }

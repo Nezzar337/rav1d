@@ -539,11 +539,6 @@ impl SpatialScan<'_> {
 
     #[inline(never)]
     fn add_spatial_candidate(&mut self, weight: i32, b: &RefMvsBlock, col: bool) {
-        if b.mv.mv[0].is_invalid() {
-            // intra block, no intrabc
-            return;
-        }
-
         let r#ref = self.r#ref;
         let gmv = self.gmv;
         let mf_odd = b.mf & 1 != 0;
@@ -555,6 +550,9 @@ impl SpatialScan<'_> {
                     } else {
                         b.mv.mv[n]
                     };
+                    if cand_mv.is_invalid() {
+                        return;
+                    }
 
                     self.have_refmv_match[col as usize] = 1;
                     self.have_newmv_match |= b.mf as i32 >> 1;
@@ -563,6 +561,7 @@ impl SpatialScan<'_> {
                 }
             }
         } else if b.r#ref == r#ref {
+            debug_assert!(!b.mv.mv[0].is_invalid() && !b.mv.mv[1].is_invalid());
             let cand_mv = RefMvsMvPair {
                 mv: [
                     if mf_odd && gmv[0] != Mv::INVALID {
@@ -940,33 +939,24 @@ pub(crate) fn rav1d_refmvs_find(
     let w4 = cmp::min(cmp::min(bw4, 16), rt.tile_col.end - bx4);
     let bh4 = b_dim[1] as i32;
     let h4 = cmp::min(cmp::min(bh4, 16), rt.tile_row.end - by4);
-    let mut gmv = [Mv::default(); 2];
-    let mut tgmv = [Mv::default(); 2];
+    let mut tgmv = [Mv::ZERO; 2];
+    let mut gmv = [Mv::INVALID; 2];
 
     *cnt = 0;
     assert!(
-        r#ref.r#ref[0] >= 0 && r#ref.r#ref[0] <= 8 && r#ref.r#ref[1] >= -1 && r#ref.r#ref[1] <= 8
+        r#ref.r#ref[0] >= 0 && r#ref.r#ref[0] <= 7 && r#ref.r#ref[1] >= -1 && r#ref.r#ref[1] <= 7
     );
-    if r#ref.r#ref[0] > 0 {
-        let wm = &frame_hdr.gmv[r#ref.r#ref[0] as usize - 1];
-        tgmv[0] = get_gmv_2d(wm, bx4, by4, bw4, bh4, frame_hdr);
-        gmv[0] = if wm.r#type > Rav1dWarpedMotionType::Translation {
-            tgmv[0]
-        } else {
-            Mv::INVALID
-        };
-    } else {
-        tgmv[0] = Mv::ZERO;
-        gmv[0] = Mv::INVALID;
-    }
-    if r#ref.r#ref[1] > 0 {
-        let wm = &frame_hdr.gmv[r#ref.r#ref[1] as usize - 1];
-        tgmv[1] = get_gmv_2d(wm, bx4, by4, bw4, bh4, frame_hdr);
-        gmv[1] = if wm.r#type > Rav1dWarpedMotionType::Translation {
-            tgmv[1]
-        } else {
-            Mv::INVALID
-        };
+    for i in 0..2 {
+        if r#ref.r#ref[i] <= 0 {
+            continue;
+        }
+        let wm = &frame_hdr.gmv[r#ref.r#ref[i] as usize - 1];
+        if wm.r#type != Rav1dWarpedMotionType::Identity {
+            tgmv[i] = get_gmv_2d(wm, bx4, by4, bw4, bh4, frame_hdr);
+            if wm.r#type > Rav1dWarpedMotionType::Translation {
+                gmv[i] = tgmv[i];
+            }
+        }
     }
 
     // top
@@ -1162,20 +1152,19 @@ pub(crate) fn rav1d_refmvs_find(
     };
 
     // sorting (nearest, then "secondary")
-    // This is a stable bubble sort, as these are at most 8 elements
-    // and it is much cheaper inlined than a call into `[_]::sort_by_key`.
     #[inline(always)]
     fn sort_by_weight(mvstack: &mut [RefMvsCandidate]) {
-        let mut len = mvstack.len();
-        while len > 0 {
-            let mut last = 0;
-            for n in 1..len {
-                if mvstack[n - 1].weight < mvstack[n].weight {
-                    mvstack.swap(n - 1, n);
-                    last = n;
-                }
+        for i in 1..mvstack.len() {
+            if mvstack[i].weight <= mvstack[i - 1].weight {
+                continue;
             }
-            len = last;
+            let tmp = mvstack[i];
+            let mut j = i;
+            while j > 0 && tmp.weight > mvstack[j - 1].weight {
+                mvstack[j] = mvstack[j - 1];
+                j -= 1;
+            }
+            mvstack[j] = tmp;
         }
     }
     sort_by_weight(&mut mvstack[..nearest_cnt]);
@@ -1608,8 +1597,8 @@ pub(crate) fn rav1d_refmvs_init_frame(
     rf: &mut RefMvsFrame,
     seq_hdr: &Rav1dSequenceHeader,
     frm_hdr: &Rav1dFrameHeader,
-    ref_poc: &[u32; 7],
-    ref_ref_poc: &[[u32; 7]; 7],
+    ref_poc: &[u8; 7],
+    ref_ref_poc: &[[u8; 7]; 7],
     rp_ref: &[Option<DisjointMutArcSlice<RefMvsTemporalBlock>>; 7],
     n_tile_threads: u32,
     n_frame_threads: u32,

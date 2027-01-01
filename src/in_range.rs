@@ -103,3 +103,9 @@ impl_const_new!(i16);
 impl_const_new!(i32);
 impl_const_new!(i64);
 impl_const_new!(i128);
+
+impl<const MIN: u128, const MAX: u128> InRange<u16, MIN, MAX> {
+    pub(crate) const fn get_u16(self) -> u16 {
+        self.0
+    }
+}

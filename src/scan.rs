@@ -228,3 +228,55 @@ pub static DAV1D_SCANS: [&'static [Scan]; TxfmSize::COUNT] = [
     &SCAN_16X32.0,
     &SCAN_32X16.0,
 ];
+
+const fn init_last_nonzero_col<const N: usize>(scan: &[Scan; N], h: usize) -> [u8; N] {
+    let mut out = [0u8; N];
+    let mut max_col = 0usize;
+    let mut n = 0usize;
+    while n < N {
+        let rc = scan[n].get_u16() as usize;
+        let rcx = rc & (h - 1);
+        if rcx > max_col {
+            max_col = rcx;
+        }
+        out[n] = max_col as u8;
+        n += 1;
+    }
+    out
+}
+
+const LAST_NZ_COL_4X4: [u8; 16] = init_last_nonzero_col(&SCAN_4X4.0, 4);
+const LAST_NZ_COL_8X8: [u8; 64] = init_last_nonzero_col(&SCAN_8X8.0, 8);
+const LAST_NZ_COL_16X16: [u8; 256] = init_last_nonzero_col(&SCAN_16X16.0, 16);
+const LAST_NZ_COL_32X32: [u8; 1024] = init_last_nonzero_col(&SCAN_32X32.0, 32);
+const LAST_NZ_COL_4X8: [u8; 32] = init_last_nonzero_col(&SCAN_4X8.0, 8);
+const LAST_NZ_COL_8X4: [u8; 32] = init_last_nonzero_col(&SCAN_8X4.0, 4);
+const LAST_NZ_COL_8X16: [u8; 128] = init_last_nonzero_col(&SCAN_8X16.0, 16);
+const LAST_NZ_COL_16X8: [u8; 128] = init_last_nonzero_col(&SCAN_16X8.0, 8);
+const LAST_NZ_COL_16X32: [u8; 512] = init_last_nonzero_col(&SCAN_16X32.0, 32);
+const LAST_NZ_COL_32X16: [u8; 512] = init_last_nonzero_col(&SCAN_32X16.0, 16);
+const LAST_NZ_COL_4X16: [u8; 64] = init_last_nonzero_col(&SCAN_4X16.0, 16);
+const LAST_NZ_COL_16X4: [u8; 64] = init_last_nonzero_col(&SCAN_16X4.0, 4);
+const LAST_NZ_COL_8X32: [u8; 256] = init_last_nonzero_col(&SCAN_8X32.0, 32);
+const LAST_NZ_COL_32X8: [u8; 256] = init_last_nonzero_col(&SCAN_32X8.0, 8);
+
+pub fn last_nonzero_col_from_eob(w: usize, h: usize, eob: usize) -> usize {
+    let tbl: &[u8] = match (w, h) {
+        (4, 4) => &LAST_NZ_COL_4X4,
+        (8, 8) => &LAST_NZ_COL_8X8,
+        (16, 16) => &LAST_NZ_COL_16X16,
+        (32, 32) | (64, 64) | (32, 64) | (64, 32) => &LAST_NZ_COL_32X32,
+        (4, 8) => &LAST_NZ_COL_4X8,
+        (8, 4) => &LAST_NZ_COL_8X4,
+        (8, 16) => &LAST_NZ_COL_8X16,
+        (16, 8) => &LAST_NZ_COL_16X8,
+        (16, 32) | (16, 64) => &LAST_NZ_COL_16X32,
+        (32, 16) | (64, 16) => &LAST_NZ_COL_32X16,
+        (4, 16) => &LAST_NZ_COL_4X16,
+        (16, 4) => &LAST_NZ_COL_16X4,
+        (8, 32) => &LAST_NZ_COL_8X32,
+        (32, 8) => &LAST_NZ_COL_32X8,
+        _ => unreachable!(),
+    };
+    tbl[eob] as usize
+}
