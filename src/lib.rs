@@ -1,4 +1,8 @@
 #![allow(clippy::derivable_impls, clippy::erasing_op, clippy::ptr_eq)]
+#![cfg_attr(
+    all(feature = "bitdepth_8", feature = "bitdepth_16"),
+    expect(clippy::large_enum_variant)
+)]
 #![expect(
     clippy::arc_with_non_send_sync,
     clippy::borrow_deref_ref,
@@ -14,7 +18,6 @@
     clippy::int_plus_one,
     clippy::into_iter_on_ref,
     clippy::large_const_arrays,
-    clippy::large_enum_variant,
     clippy::len_without_is_empty,
     clippy::len_zero,
     clippy::let_and_return,
@@ -41,7 +44,6 @@
     clippy::search_is_some,
     clippy::too_many_arguments,
     clippy::type_complexity,
-    clippy::unit_arg,
     clippy::uninlined_format_args,
     clippy::unnecessary_cast,
     clippy::unnecessary_fallible_conversions,

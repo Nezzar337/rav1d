@@ -5106,11 +5106,7 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
     f.frame_hdr = mem::take(&mut state.frame_hdr);
     let seq_hdr = f.seq_hdr.clone().unwrap();
 
-    fn on_error(
-        fc: &Rav1dFrameContext,
-        f: &mut Rav1dFrameData,
-        out: &mut Rav1dThreadPicture,
-    ) {
+    fn on_error(fc: &Rav1dFrameContext, f: &mut Rav1dFrameData, out: &mut Rav1dThreadPicture) {
         fc.task_thread.error.store(1, Ordering::Relaxed);
         let _ = mem::take(&mut *fc.in_cdf.try_write().unwrap());
         if f.frame_hdr.as_ref().is_some_and(|h| h.refresh_context != 0) {
@@ -5138,11 +5134,7 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
         Some(dsp) => f.dsp = dsp,
         None => {
             writeln!(c.logger, "Compiled without support for {bpc}-bit decoding",);
-            on_error(
-                fc,
-                &mut f,
-                out,
-            );
+            on_error(fc, &mut f, out);
             return Err(Rav1dError::UnsupportedBitstream);
         }
     };
@@ -5157,11 +5149,7 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
         if frame_hdr.primary_ref_frame != RAV1D_PRIMARY_REF_NONE {
             let pri_ref = frame_hdr.refidx[frame_hdr.primary_ref_frame as usize] as usize;
             if state.refs[pri_ref].p.p.data.is_none() {
-                on_error(
-                    fc,
-                    &mut f,
-                    out,
-                );
+                on_error(fc, &mut f, out);
                 return Err(Rav1dError::InvalidArgument);
             }
         }
@@ -5178,11 +5166,7 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
                 for j in 0..i {
                     let _ = mem::take(&mut f.refp[j]);
                 }
-                on_error(
-                    fc,
-                    &mut f,
-                    out,
-                );
+                on_error(fc, &mut f, out);
                 return Err(Rav1dError::InvalidArgument);
             }
             f.refp[i] = state.refs[refidx].p.clone();
@@ -5223,11 +5207,7 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
         let res = rav1d_cdf_thread_alloc(&mut state.cdf_pool, c.fc.len() > 1);
         match res {
             Err(e) => {
-                on_error(
-                    fc,
-                    &mut f,
-                    out,
-                );
+                on_error(fc, &mut f, out);
                 return Err(e);
             }
             Ok(res) => {
@@ -5262,11 +5242,7 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
         itut_t35,
     );
     if res.is_err() {
-        on_error(
-            fc,
-            &mut f,
-            out,
-        );
+        on_error(fc, &mut f, out);
         return res;
     }
 
@@ -5445,11 +5421,7 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
                 }
             }
             let mut f = fc.data.try_write().unwrap();
-            on_error(
-                fc,
-                &mut f,
-                &mut state.out,
-            );
+            on_error(fc, &mut f, &mut state.out);
             return res;
         }
     } else {

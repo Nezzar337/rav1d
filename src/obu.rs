@@ -2559,7 +2559,8 @@ fn parse_obus(
                     state.cached_error_props = out_delayed.p.m.clone();
                     let _ = mem::take(out_delayed);
                 } else if out_delayed.p.data.is_some() {
-                    let progress = out_delayed.progress.as_ref().unwrap()[1].load(Ordering::Relaxed);
+                    let progress =
+                        out_delayed.progress.as_ref().unwrap()[1].load(Ordering::Relaxed);
                     if progress == FRAME_ERROR {
                         state.cached_error = Some(Rav1dError::InvalidArgument);
                         state.cached_error_props = out_delayed.p.m.clone();
