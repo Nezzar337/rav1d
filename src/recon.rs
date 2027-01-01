@@ -1516,7 +1516,7 @@ fn read_coef_tree<BD: BitDepth>(
                 bx4,
                 #[inline(always)]
                 |case, ()| {
-                    for txtp_map in txtp_map.chunks_exact_mut(32) {
+                    for txtp_map in txtp_map.as_chunks_mut::<32>().0 {
                         case.set(txtp_map, txtp);
                     }
                 },
