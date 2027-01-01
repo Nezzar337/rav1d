@@ -88,7 +88,7 @@ pub struct CdfModeContext {
     pub restore_wiener: Align4<[u16; 2]>,
     pub restore_sgrproj: Align4<[u16; 2]>,
     pub txtp_inter3: Align4<[[u16; 2]; 4]>,
-    pub use_filter_intra: Align4<[[u16; 2]; BlockSize::COUNT]>,
+    pub use_filter_intra: Align4<[[u16; 2]; BlockSize::COUNT - BlockSize::Bs32x32 as usize]>,
     pub txpart: Align4<[[[u16; 2]; 3]; 7]>,
     pub skip: Align4<[[u16; 2]; 3]>,
     pub pal_y: Align4<[[[u16; 2]; 3]; 7]>,
@@ -4474,13 +4474,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
         restore_sgrproj: Align4(cdf0d([16855])),
         txtp_inter3: Align4(cdf1d([[16384], [4167], [1998], [748]])),
         use_filter_intra: Align4(cdf1d([
-            [16384],
-            [16384],
-            [16384],
-            [16384],
-            [16384],
-            [16384],
-            [16384],
             [22343],
             [12756],
             [18101],
@@ -4922,7 +4915,11 @@ pub(crate) fn rav1d_cdf_thread_update(
     update_cdf_1d!(1, m.restore_wiener);
     update_cdf_1d!(1, m.restore_sgrproj);
     update_cdf_2d!(4, 1, m.txtp_inter3);
-    update_cdf_2d!(BlockSize::COUNT, 1, m.use_filter_intra);
+    update_cdf_2d!(
+        BlockSize::COUNT - BlockSize::Bs32x32 as usize,
+        1,
+        m.use_filter_intra
+    );
     update_cdf_3d!(7, 3, 1, m.txpart);
     update_cdf_2d!(3, 1, m.skip);
     update_cdf_3d!(7, 3, 1, m.pal_y);

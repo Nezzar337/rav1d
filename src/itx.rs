@@ -48,6 +48,7 @@ fn inv_txfm_add<BD: BitDepth>(
     first_1d_fn: Itx1dFn,
     second_1d_fn: Itx1dFn,
     has_dc_only: bool,
+    tx_type: TxfmType,
     bd: BD,
 ) {
     let bitdepth_max = bd.bitdepth_max().as_::<i32>();
@@ -95,9 +96,17 @@ fn inv_txfm_add<BD: BitDepth>(
     let row_clip_max = !row_clip_min;
     let col_clip_max = !col_clip_min;
 
+    let last_col = match tx_type {
+        // `rav1d` flips `(second, first)` vs `dav1d`'s `tx1d_types`:
+        // `H_*` has `second == Identity`, `V_*` has `first == Identity`.
+        H_DCT | H_ADST | H_FLIPADST => cmp::min(sh - 1, eob as usize),
+        V_DCT | V_ADST | V_FLIPADST => (eob as usize) >> w.trailing_zeros(),
+        _ => crate::scan::last_nonzero_col_from_eob(w, h, eob as usize),
+    };
+    debug_assert!(last_col < sh);
     let mut tmp = [0; 64 * 64];
     let mut c = &mut tmp[..];
-    for y in 0..sh {
+    for y in 0..=last_col {
         if is_rect2 {
             for x in 0..sw {
                 c[x] = coeff[y + x * sh].as_::<i32>() * 181 + 128 >> 8;
@@ -230,6 +239,7 @@ fn inv_txfm_add_rust<const W: usize, const H: usize, const TYPE: TxfmType, BD: B
         first_1d_fn,
         second_1d_fn,
         has_dc_only,
+        TYPE,
         bd,
     )
 }
