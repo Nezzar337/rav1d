@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - 'main'
+      - 'engine-main'
   pull_request:
 jobs:
   test-on-ubuntu-latest:
