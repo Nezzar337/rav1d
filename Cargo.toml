@@ -28,9 +28,8 @@ parking_lot = "0.12.2"
 paste = { package = "pastey", version = "0.2" }
 raw-cpuid = "11.0.1"
 static_assertions = "1.1.0"
-# `strum::EnumCount` is implemented for public enums,
-# so a new major version of `strum` is a breaking change for `rav1d`.
-strum = { version = "0.26", features = ["derive"] }
+# `strum::EnumCount` is implemented for public enums; updated intentionally to 0.28.
+strum = { version = "0.28", features = ["derive"] }
 to_method = "1.1.0"
 zerocopy = { version = "0.8.66", features = ["derive"] }
 
