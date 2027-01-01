@@ -268,6 +268,7 @@ pub(crate) struct TaskThreadData {
     pub reset_task_cur: AtomicU32,
     pub cond_signaled: AtomicI32,
     pub delayed_fg_exec: RelaxedAtomic<i32>,
+    pub delayed_fg_finished: RelaxedAtomic<i32>,
     pub delayed_fg_cond: Condvar,
     pub delayed_fg_progress: [AtomicI32; 2], /* [0]=started, [1]=completed */
     pub delayed_fg: RwLock<TaskThreadDataDelayedFg>,

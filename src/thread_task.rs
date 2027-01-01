@@ -526,8 +526,11 @@ pub(crate) fn rav1d_task_delayed_fg(c: &Rav1dContext, out: &mut Rav1dPicture, in
     }
     let mut task_thread_lock = ttd.lock.lock();
     ttd.delayed_fg_exec.set(1);
+    ttd.delayed_fg_finished.set(0);
     ttd.cond.notify_one();
-    ttd.delayed_fg_cond.wait(&mut task_thread_lock);
+    while ttd.delayed_fg_finished.get() == 0 {
+        ttd.delayed_fg_cond.wait(&mut task_thread_lock);
+    }
     drop(task_thread_lock);
     ttd.delayed_fg_progress[0].store(0, Ordering::SeqCst);
     ttd.delayed_fg_progress[1].store(0, Ordering::SeqCst);
@@ -790,6 +793,7 @@ fn delayed_fg_task<'l, 'ttd: 'l>(
     done = ttd.delayed_fg_progress[1].fetch_add(1, Ordering::SeqCst) + 1;
     progmax = ttd.delayed_fg_progress[0].load(Ordering::SeqCst);
     if !(done < progmax) {
+        ttd.delayed_fg_finished.set(1);
         ttd.delayed_fg_cond.notify_one();
     }
 }
