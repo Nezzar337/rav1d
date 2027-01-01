@@ -23,7 +23,7 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           # aarch64 feature detection is stable
-          toolchain: stable
+          toolchain: 1.101.0
           target: aarch64-linux-android
           components: clippy
       - name: cache rust dependencies

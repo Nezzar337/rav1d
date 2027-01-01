@@ -171,15 +171,24 @@ impl CpuFlags {
             }
         }
 
-        #[cfg(target_arch = "arm")]
+        #[cfg(all(target_arch = "arm", any(target_os = "linux", target_os = "android")))]
         {
-            if std::arch::is_arm_feature_detected!("neon") {
+            // Match upstream dav1d (`src/arm/cpu.c`) using Linux/Android auxv bit positions.
+            // `std::arch::is_arm_feature_detected!` still requires nightly
+            // (`stdarch_arm_feature_detection`, rust-lang/rust#111190).
+            const HWCAP_ARM_NEON: libc::c_ulong = 1 << 12;
+            const HWCAP_ARM_ASIMDDP: libc::c_ulong = 1 << 24;
+            const HWCAP_ARM_I8MM: libc::c_ulong = 1 << 27;
+
+            // SAFETY: `getauxval` reads the process auxiliary vector and is safe to call here.
+            let hwcap = unsafe { libc::getauxval(libc::AT_HWCAP) };
+            if hwcap & HWCAP_ARM_NEON != 0 {
                 flags |= Self::NEON;
             }
-            if std::arch::is_arm_feature_detected!("dotprod") {
+            if hwcap & HWCAP_ARM_ASIMDDP != 0 {
                 flags |= Self::DOTPROD;
             }
-            if std::arch::is_arm_feature_detected!("i8mm") {
+            if hwcap & HWCAP_ARM_I8MM != 0 {
                 flags |= Self::I8MM;
             }
         }
@@ -203,9 +212,21 @@ impl CpuFlags {
             }
         }
 
-        #[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
-        if std::arch::is_riscv_feature_detected!("v") {
-            flags |= Self::V;
+        #[cfg(all(
+            any(target_arch = "riscv32", target_arch = "riscv64"),
+            any(target_os = "linux", target_os = "android"),
+        ))]
+        {
+            // Linux kernel UAPI `COMPAT_HWCAP_ISA_V` bit (`1 << (b"V" - b"A")`).
+            // `std::arch::is_riscv_feature_detected!("v")` still requires nightly
+            // (`stdarch_riscv_feature_detection`, rust-lang/rust#111192).
+            const COMPAT_HWCAP_ISA_V: libc::c_ulong = 1 << (b'V' - b'A');
+
+            // SAFETY: `getauxval` reads the process auxiliary vector and is safe to call here.
+            let hwcap = unsafe { libc::getauxval(libc::AT_HWCAP) };
+            if hwcap & COMPAT_HWCAP_ISA_V != 0 {
+                flags |= Self::V;
+            }
         }
 
         flags
