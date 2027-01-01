@@ -33,7 +33,7 @@ use crate::include::dav1d::headers::{
 use crate::internal::{Rav1dContext, Rav1dState, Rav1dTileGroup, Rav1dTileGroupHeader};
 use crate::levels::ObuMetaType;
 use crate::log::Rav1dLog as _;
-use crate::picture::{rav1d_picture_copy_props, PictureFlags};
+use crate::picture::rav1d_picture_copy_props;
 use crate::thread_task::FRAME_ERROR;
 
 struct Debug {
@@ -2114,6 +2114,25 @@ fn parse_tile_hdr(tiling: &Rav1dFrameHeaderTiling, gb: &mut GetBits) -> Rav1dTil
     }
 }
 
+fn update_temporal_unit(state: &mut Rav1dState, timestamp: i64) {
+    let frame_hdr = state.frame_hdr.as_ref().unwrap();
+    let spatial_id = frame_hdr.spatial_id;
+
+    // A temporal unit contains frames in increasing order of spatial_id,
+    // with the shown frame being the last frame of each layer, and all of
+    // them have the same timestamp. Use that to detect new temporal units
+    // in the absence of temporal delimiters.
+    if spatial_id < state.tu_spatial_id
+        || (!state.tu_delimiter && timestamp != i64::MIN && timestamp != state.tu_timestamp)
+    {
+        state.temporal_unit = state.temporal_unit.wrapping_add(1);
+        state.tu_timestamp = timestamp;
+        state.tu_delimiter = false;
+    }
+    state.tu_spatial_id =
+        spatial_id + (frame_hdr.show_frame != 0 || frame_hdr.show_existing_frame != 0) as u8;
+}
+
 pub(crate) fn rav1d_reset_frame(state: &mut Rav1dState) {
     state.tiles.clear();
     state.n_tiles = 0;
@@ -2258,34 +2277,29 @@ fn parse_obus(
                 return Err(Rav1dError::InvalidArgument);
             }
 
-            let op_idx = if c.operating_point < seq_hdr.num_operating_points {
-                c.operating_point
-            } else {
-                0
-            };
-            state.operating_point_idc = seq_hdr.operating_points[op_idx as usize].idc as c_uint;
-            let spatial_mask = state.operating_point_idc >> 8;
-            state.max_spatial_id = if spatial_mask != 0 {
-                ulog2(spatial_mask) as u8
-            } else {
-                0
-            };
+            let same_seq_hdr = state.seq_hdr.as_ref().is_some_and(|c_seq_hdr| {
+                seq_hdr.eq_without_operating_parameter_info(c_seq_hdr)
+                    && seq_hdr.operating_parameter_info == c_seq_hdr.operating_parameter_info
+            });
+            if !same_seq_hdr {
+                let op_idx = if c.operating_point < seq_hdr.num_operating_points {
+                    c.operating_point
+                } else {
+                    0
+                };
+                state.operating_point_idc = seq_hdr.operating_points[op_idx as usize].idc as c_uint;
+                let spatial_mask = state.operating_point_idc >> 8;
+                state.max_spatial_id = if spatial_mask != 0 {
+                    ulog2(spatial_mask) as u8
+                } else {
+                    0
+                };
 
-            // If we have read a sequence header which is different from the old one,
-            // this is a new video sequence and can't use any previous state.
-            // Free that state.
-
-            let new_seq = state
-                .seq_hdr
-                .as_ref()
-                .map(|c_seq_hdr| !seq_hdr.eq_without_operating_parameter_info(c_seq_hdr));
-            match new_seq {
-                None => {
-                    state.frame_flags |= PictureFlags::NEW_SEQUENCE;
-                }
-                Some(true) => {
-                    // See 7.5, `operating_parameter_info` is allowed to change in
-                    // sequence headers of a single sequence.
+                // See 7.5, `operating_parameter_info` is allowed to change in
+                // sequence headers of a single sequence.
+                if state.seq_hdr.as_ref().is_some_and(|c_seq_hdr| {
+                    !seq_hdr.eq_without_operating_parameter_info(c_seq_hdr)
+                }) {
                     if state.frame_hdr.is_some() {
                         incomplete_frame(c, state);
                     }
@@ -2299,18 +2313,10 @@ fn parse_obus(
                         let _ = mem::take(&mut state.refs[i as usize].refmvs);
                         let _ = mem::take(&mut state.cdf[i]);
                     }
-                    state.frame_flags |= PictureFlags::NEW_SEQUENCE;
+                    state.temporal_unit = state.temporal_unit.wrapping_add(1);
                 }
-                Some(false)
-                    if seq_hdr.operating_parameter_info
-                        != state.seq_hdr.as_ref().unwrap().operating_parameter_info =>
-                {
-                    // If operating_parameter_info changed, signal it
-                    state.frame_flags |= PictureFlags::NEW_OP_PARAMS_INFO;
-                }
-                Some(false) => {}
+                state.seq_hdr = Some(Arc::new(DRav1d::from_rav1d(seq_hdr))); // TODO(kkysen) fallible allocation
             }
-            state.seq_hdr = Some(Arc::new(DRav1d::from_rav1d(seq_hdr))); // TODO(kkysen) fallible allocation
         }
         Some(Rav1dObuType::RedundantFrameHdr) if state.frame_hdr.is_some() => {}
         Some(Rav1dObuType::RedundantFrameHdr | Rav1dObuType::Frame | Rav1dObuType::FrameHdr) => {
@@ -2361,6 +2367,7 @@ fn parse_obus(
                 state.frame_hdr_props = props.clone();
             }
             state.frame_hdr = Some(Arc::new(DRav1d::from_rav1d(frame_hdr))); // TODO(kkysen) fallible allocation
+            update_temporal_unit(state, props.timestamp);
 
             if r#type == Some(Rav1dObuType::Frame) {
                 // This is the frame header at the start of a frame OBU.
@@ -2470,7 +2477,11 @@ fn parse_obus(
                 }
             }
         }
-        Some(Rav1dObuType::Td) => state.frame_flags |= PictureFlags::NEW_TEMPORAL_UNIT,
+        Some(Rav1dObuType::Td) => {
+            state.temporal_unit = state.temporal_unit.wrapping_add(1);
+            state.tu_spatial_id = 0;
+            state.tu_delimiter = true;
+        }
         Some(Rav1dObuType::Padding) => {} // Ignore OBUs we don't care about.
         None => {
             // Print a warning, but don't fail for unknown types.
@@ -2516,19 +2527,20 @@ fn parse_obus(
                 return Err(Rav1dError::InvalidArgument);
             }
             if c.fc.len() == 1 {
-                state.out = state.refs[frame_hdr.existing_frame_idx as usize].p.clone();
+                let mut pic = state.refs[frame_hdr.existing_frame_idx as usize].p.clone();
+                pic.visible = true;
+                pic.highest_layer = frame_hdr.spatial_id >= state.max_spatial_id;
+                pic.temporal_unit = state.temporal_unit;
+                pic.p.seq_hdr = state.seq_hdr.clone();
                 rav1d_picture_copy_props(
-                    &mut state.out.p,
+                    &mut pic.p,
                     state.content_light.clone(),
                     state.mastering_display.clone(),
                     // Must be moved from the context to the frame.
                     Rav1dITUTT35::vec_to_immut(mem::take(&mut state.itut_t35)),
                     props.clone(),
                 );
-                state.event_flags |= state.refs[frame_hdr.existing_frame_idx as usize]
-                    .p
-                    .flags
-                    .into();
+                state.out = pic;
             } else {
                 let mut task_thread_lock = c.task_thread.lock.lock();
                 // Need to append this to the frame output queue.
@@ -2573,20 +2585,23 @@ fn parse_obus(
                         state.cached_error_props = out_delayed.p.m.clone();
                     } else if out_delayed.visible || c.output_invisible_frames {
                         state.out = out_delayed.clone();
-                        state.event_flags |= out_delayed.flags.into();
                     }
                     let _ = mem::take(out_delayed);
                 }
-                *out_delayed = state.refs[frame_hdr.existing_frame_idx as usize].p.clone();
-                out_delayed.visible = true;
+                let mut pic = state.refs[frame_hdr.existing_frame_idx as usize].p.clone();
+                pic.visible = true;
+                pic.highest_layer = frame_hdr.spatial_id >= state.max_spatial_id;
+                pic.temporal_unit = state.temporal_unit;
+                pic.p.seq_hdr = state.seq_hdr.clone();
                 rav1d_picture_copy_props(
-                    &mut out_delayed.p,
+                    &mut pic.p,
                     state.content_light.clone(),
                     state.mastering_display.clone(),
                     // Must be moved from the context to the frame.
                     Rav1dITUTT35::vec_to_immut(mem::take(&mut state.itut_t35)),
                     props.clone(),
                 );
+                *out_delayed = pic;
             }
             if state.refs[frame_hdr.existing_frame_idx as usize]
                 .p

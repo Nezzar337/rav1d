@@ -204,7 +204,7 @@ use crate::internal::{
 use crate::iter::wrapping_iter;
 use crate::log::{Rav1dLog as _, Rav1dLogger};
 use crate::obu::{rav1d_parse_obus, rav1d_parse_sequence_header, rav1d_reset_frame};
-use crate::picture::{rav1d_picture_alloc_copy, PictureFlags};
+use crate::picture::rav1d_picture_alloc_copy;
 use crate::send_sync_non_null::SendSyncNonNull;
 use crate::thread_task::{rav1d_task_delayed_fg, rav1d_worker_task, FRAME_ERROR};
 
@@ -516,27 +516,58 @@ impl Rav1dPicture {
     }
 }
 
-fn output_image(c: &Rav1dContext, state: &mut Rav1dState, out: &mut Rav1dPicture) -> Rav1dResult {
-    let mut res = Ok(());
-
-    let use_cache = !c.all_layers && state.max_spatial_id != 0;
-    let r#in = if !use_cache {
-        &mut state.out
-    } else {
-        &mut state.cache
+fn update_event_flags(state: &mut Rav1dState, p: &Rav1dPicture) {
+    let Some(p_seq_hdr) = p.seq_hdr.as_ref() else {
+        return;
     };
-    if !c.apply_grain || !r#in.p.has_grain() {
-        *out = mem::take(&mut r#in.p);
+    if let Some(prev) = state.out_seq_hdr.as_ref() {
+        if std::sync::Arc::ptr_eq(p_seq_hdr, prev) {
+            return;
+        }
+        if !p_seq_hdr.eq_without_operating_parameter_info(prev) {
+            state.event_flags |= crate::include::dav1d::dav1d::Rav1dEventFlags::NEW_SEQUENCE;
+        } else if p_seq_hdr.operating_parameter_info != prev.operating_parameter_info {
+            state.event_flags |= crate::include::dav1d::dav1d::Rav1dEventFlags::NEW_OP_PARAMS_INFO;
+        }
     } else {
-        res = rav1d_apply_grain(c, out, &r#in.p);
+        state.event_flags |= crate::include::dav1d::dav1d::Rav1dEventFlags::NEW_SEQUENCE;
+    }
+    state.out_seq_hdr = Some(p_seq_hdr.clone());
+}
+
+fn cache_complete(state: &Rav1dState) -> bool {
+    // Invisible pictures don't replace the cached picture, and are output
+    // before it unless the operating parameters have changed in between.
+    state.cache.p.data.is_some()
+        && (state.out.p.data.is_none()
+            || state.out.temporal_unit != state.cache.temporal_unit
+            || (!state.out.visible
+                && !match (&state.out.p.seq_hdr, &state.cache.p.seq_hdr) {
+                    (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                    (None, None) => true,
+                    _ => false,
+                }))
+}
+
+fn output_image(c: &Rav1dContext, state: &mut Rav1dState, out: &mut Rav1dPicture) -> Rav1dResult {
+    let r#in = if cache_complete(state) {
+        &mut state.cache
+    } else {
+        &mut state.out
+    };
+    let res = if !c.apply_grain || !r#in.p.has_grain() {
+        *out = mem::take(&mut r#in.p);
+        Ok(())
+    } else {
+        let res = rav1d_apply_grain(c, out, &r#in.p);
         if res.is_err() {
             state.error_props = r#in.p.m.clone();
         }
-    }
+        res
+    };
     let _ = mem::take(r#in);
-
-    if use_cache && state.out.p.data.is_some() {
-        state.cache = mem::take(&mut state.out);
+    if res.is_ok() {
+        update_event_flags(state, out);
     }
     res
 }
@@ -545,27 +576,19 @@ fn output_picture_ready(c: &Rav1dContext, state: &mut Rav1dState, drain: bool) -
     if state.cached_error.is_some() {
         return true;
     }
-    if !c.all_layers && state.max_spatial_id != 0 {
-        if state.out.p.data.is_some() && state.cache.p.data.is_some() {
-            if state.max_spatial_id == state.cache.p.frame_hdr.as_ref().unwrap().spatial_id
-                || state.out.flags.contains(PictureFlags::NEW_TEMPORAL_UNIT)
-            {
-                return true;
-            }
-            state.cache = mem::take(&mut state.out);
-            return false;
-        } else {
-            if state.cache.p.data.is_some() && drain {
-                return true;
-            } else {
-                if state.out.p.data.is_some() {
-                    state.cache = mem::take(&mut state.out);
-                    return false;
-                }
-            }
-        }
+    if state.out.p.data.is_none() {
+        return drain && state.cache.p.data.is_some();
     }
-    state.out.p.data.is_some()
+    if c.all_layers || !state.out.visible || cache_complete(state) {
+        return true;
+    }
+    let _ = mem::take(&mut state.cache);
+    if state.out.highest_layer {
+        return true;
+    }
+    // Wait for a higher spatial layer of the same temporal unit.
+    state.cache = mem::take(&mut state.out);
+    false
 }
 
 fn drain_picture(c: &Rav1dContext, state: &mut Rav1dState, out: &mut Rav1dPicture) -> Rav1dResult {
@@ -612,7 +635,6 @@ fn drain_picture(c: &Rav1dContext, state: &mut Rav1dState, out: &mut Rav1dPictur
             }
             if out_delayed.visible || c.output_invisible_frames {
                 state.out = out_delayed.clone();
-                state.event_flags |= out_delayed.flags.into();
             }
             let _ = mem::take(out_delayed);
             if output_picture_ready(c, state, false) {
@@ -715,7 +737,7 @@ pub(crate) fn rav1d_get_picture(c: &Rav1dContext, out: &mut Rav1dPicture) -> Rav
         state.error_props = mem::take(&mut state.cached_error_props);
         return Err(err);
     }
-    if output_picture_ready(c, state, c.fc.len() == 1) {
+    if output_picture_ready(c, state, c.fc.len() == 1 && drain) {
         return output_image(c, state, out);
     }
     if c.fc.len() > 1 && drain {
@@ -834,7 +856,6 @@ pub(crate) fn rav1d_flush(c: &Rav1dContext) {
     state.frame_thread = old_state.frame_thread;
     state.operating_point_idc = old_state.operating_point_idc;
     state.max_spatial_id = old_state.max_spatial_id;
-    state.frame_flags = old_state.frame_flags;
     state.event_flags = old_state.event_flags;
     rav1d_reset_frame(state);
 

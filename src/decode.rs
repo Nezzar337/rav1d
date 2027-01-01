@@ -5092,7 +5092,6 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
                 state.cached_error_props = out_delayed.p.m.clone();
             } else if out_delayed.visible || c.output_invisible_frames {
                 state.out = out_delayed.clone();
-                state.event_flags |= out_delayed.flags.into();
             }
             let _ = mem::take(out_delayed);
         }
@@ -5238,9 +5237,8 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
         &c.allocator,
         state.content_light.clone(),
         state.mastering_display.clone(),
-        c.output_invisible_frames,
         state.max_spatial_id,
-        &mut state.frame_flags,
+        state.temporal_unit,
         &mut f,
         bpc,
         itut_t35,
@@ -5279,7 +5277,6 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
     if c.fc.len() == 1 {
         if frame_hdr.show_frame != 0 || c.output_invisible_frames {
             *out = f.sr_cur.clone();
-            state.event_flags |= f.sr_cur.flags.into();
         }
     } else {
         *out = f.sr_cur.clone();
