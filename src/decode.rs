@@ -2868,7 +2868,7 @@ fn decode_b_first_pass(
             let interintra_mode;
             let interintra_type;
             let mut wedge_idx = Default::default();
-            let ii_sz_grp = DAV1D_YMODE_SIZE_CONTEXT[bs as usize] as c_int;
+            let ii_sz_grp = DAV1D_YMODE_SIZE_CONTEXT[bs as usize] as c_int - 1;
             if seq_hdr.inter_intra != 0
                 && INTERINTRA_ALLOWED_MASK & (1 << bs as u8) != 0
                 && rav1d_msac_decode_bool_adapt(
@@ -5376,7 +5376,7 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
         f.mvs = Some(alloc_pooled(&mut state.mvs_pool, mvs_len));
         if !frame_hdr.allow_intrabc {
             for i in 0..7 {
-                f.refpoc[i] = f.refp[i].p.frame_hdr.as_ref().unwrap().frame_offset as c_uint;
+                f.refpoc[i] = f.refp[i].p.frame_hdr.as_ref().unwrap().frame_offset;
             }
         } else {
             f.refpoc.fill(0);

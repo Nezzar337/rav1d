@@ -60,9 +60,8 @@ pub struct CdfCoefContext {
     pub eob_base_tok: Align8<[[[[u16; 4]; 4]; 2]; 5]>,
     pub base_tok: Align8<[[[[u16; 4]; 41]; 2]; 5]>,
     pub br_tok: Align8<[[[[u16; 4]; 21]; 2]; 4]>,
-    pub eob_hi_bit: Align4<[[[[u16; 2]; 11]; 2]; 5]>,
+    pub eob_hi_bit: Align4<[[[[u16; 2]; 9]; 2]; 5]>,
     pub skip: Align4<[[[u16; 2]; 13]; 5]>,
-    pub dc_sign: Align4<[[[u16; 2]; 3]; 2]>,
 }
 
 /// Buffers padded to [4]/[8]/[16] for SIMD where needed.
@@ -96,6 +95,7 @@ pub struct CdfModeContext {
     pub pal_uv: Align4<[[u16; 2]; 2]>,
 
     /// key/intra
+    pub dc_sign: Align4<[[[u16; 2]; 3]; 2]>,
     pub intrabc: Align4<[u16; 2]>,
 }
 
@@ -108,8 +108,8 @@ pub struct CdfModeInterContext {
     pub wedge_idx: Align32<[[u16; 16]; 9]>,
     pub comp_inter_mode: Align16<[[u16; N_COMP_INTER_PRED_MODES]; 8]>,
     pub filter: Align8<[[[u16; Rav1dFilterMode::N_FILTERS]; 8]; 2]>,
-    pub interintra_mode: Align8<[[u16; 4]; 4]>,
-    pub motion_mode: Align8<[[u16; 3 + 1]; BlockSize::COUNT]>,
+    pub interintra_mode: Align8<[[u16; 4]; 3]>,
+    pub motion_mode: Align8<[[u16; 3 + 1]; 18]>,
     pub skip_mode: Align4<[[u16; 2]; 3]>,
     pub newmv_mode: Align4<[[u16; 2]; 6]>,
     pub globalmv_mode: Align4<[[u16; 2]; 2]>,
@@ -126,9 +126,9 @@ pub struct CdfModeInterContext {
     pub comp_bwd_ref: Align4<[[[u16; 2]; 3]; 2]>,
     pub comp_uni_ref: Align4<[[[u16; 2]; 3]; 3]>,
     pub seg_pred: Align4<[[u16; 2]; 3]>,
-    pub interintra: Align4<[[u16; 2]; 7]>,
+    pub interintra: Align4<[[u16; 2]; 3]>,
     pub interintra_wedge: Align4<[[u16; 2]; 7]>,
-    pub obmc: Align4<[[u16; 2]; BlockSize::COUNT]>,
+    pub obmc: Align4<[[u16; 2]; 18]>,
 }
 
 #[derive(Clone)]
@@ -982,8 +982,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
             eob_hi_bit: Align4(cdf3d([
                 [
                     [
-                        [16384],
-                        [16384],
                         [16961],
                         [17223],
                         [7621],
@@ -995,8 +993,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                         [16384],
                     ],
                     [
-                        [16384],
-                        [16384],
                         [19069],
                         [22525],
                         [13377],
@@ -1010,8 +1006,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                 ],
                 [
                     [
-                        [16384],
-                        [16384],
                         [20401],
                         [17025],
                         [12845],
@@ -1023,8 +1017,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                         [16384],
                     ],
                     [
-                        [16384],
-                        [16384],
                         [20681],
                         [20701],
                         [15250],
@@ -1038,8 +1030,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                 ],
                 [
                     [
-                        [16384],
-                        [16384],
                         [23905],
                         [17194],
                         [16170],
@@ -1051,8 +1041,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                         [16384],
                     ],
                     [
-                        [16384],
-                        [16384],
                         [23959],
                         [20799],
                         [19021],
@@ -1066,8 +1054,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                 ],
                 [
                     [
-                        [16384],
-                        [16384],
                         [27399],
                         [16327],
                         [18071],
@@ -1079,8 +1065,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                         [8805],
                     ],
                     [
-                        [16384],
-                        [16384],
                         [24932],
                         [20833],
                         [12027],
@@ -1094,8 +1078,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                 ],
                 [
                     [
-                        [16384],
-                        [16384],
                         [23406],
                         [21845],
                         [18432],
@@ -1107,8 +1089,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                         [21370],
                     ],
                     [
-                        [16384],
-                        [16384],
                         [16384],
                         [16384],
                         [16384],
@@ -1197,10 +1177,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                     [16384],
                     [16384],
                 ],
-            ])),
-            dc_sign: Align4(cdf2d([
-                [[16000], [13056], [18816]],
-                [[15232], [12928], [17280]],
             ])),
         },
         CdfCoefContext {
@@ -1958,8 +1934,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
             eob_hi_bit: Align4(cdf3d([
                 [
                     [
-                        [16384],
-                        [16384],
                         [17471],
                         [20223],
                         [11357],
@@ -1971,8 +1945,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                         [16384],
                     ],
                     [
-                        [16384],
-                        [16384],
                         [20335],
                         [21667],
                         [14818],
@@ -1986,8 +1958,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                 ],
                 [
                     [
-                        [16384],
-                        [16384],
                         [20430],
                         [20662],
                         [15367],
@@ -1999,8 +1969,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                         [16384],
                     ],
                     [
-                        [16384],
-                        [16384],
                         [22117],
                         [22028],
                         [18650],
@@ -2014,8 +1982,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                 ],
                 [
                     [
-                        [16384],
-                        [16384],
                         [22409],
                         [21012],
                         [15650],
@@ -2027,8 +1993,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                         [16384],
                     ],
                     [
-                        [16384],
-                        [16384],
                         [24220],
                         [22480],
                         [17737],
@@ -2042,8 +2006,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                 ],
                 [
                     [
-                        [16384],
-                        [16384],
                         [25991],
                         [20314],
                         [17731],
@@ -2055,8 +2017,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                         [15630],
                     ],
                     [
-                        [16384],
-                        [16384],
                         [26585],
                         [21469],
                         [20432],
@@ -2070,8 +2030,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                 ],
                 [
                     [
-                        [16384],
-                        [16384],
                         [26605],
                         [11304],
                         [16726],
@@ -2083,8 +2041,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                         [23084],
                     ],
                     [
-                        [16384],
-                        [16384],
                         [16384],
                         [16384],
                         [16384],
@@ -2173,10 +2129,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                     [16384],
                     [16384],
                 ],
-            ])),
-            dc_sign: Align4(cdf2d([
-                [[16000], [13056], [18816]],
-                [[15232], [12928], [17280]],
             ])),
         },
         CdfCoefContext {
@@ -2944,8 +2896,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
             eob_hi_bit: Align4(cdf3d([
                 [
                     [
-                        [16384],
-                        [16384],
                         [18983],
                         [20512],
                         [14885],
@@ -2957,8 +2907,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                         [16384],
                     ],
                     [
-                        [16384],
-                        [16384],
                         [20090],
                         [19444],
                         [17286],
@@ -2972,8 +2920,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                 ],
                 [
                     [
-                        [16384],
-                        [16384],
                         [19139],
                         [21487],
                         [18959],
@@ -2985,8 +2931,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                         [16384],
                     ],
                     [
-                        [16384],
-                        [16384],
                         [20536],
                         [20664],
                         [20625],
@@ -3000,8 +2944,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                 ],
                 [
                     [
-                        [16384],
-                        [16384],
                         [19833],
                         [21502],
                         [17485],
@@ -3013,8 +2955,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                         [16384],
                     ],
                     [
-                        [16384],
-                        [16384],
                         [22041],
                         [23434],
                         [20001],
@@ -3028,8 +2968,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                 ],
                 [
                     [
-                        [16384],
-                        [16384],
                         [23312],
                         [21607],
                         [16526],
@@ -3041,8 +2979,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                         [17080],
                     ],
                     [
-                        [16384],
-                        [16384],
                         [26579],
                         [24910],
                         [18637],
@@ -3056,8 +2992,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                 ],
                 [
                     [
-                        [16384],
-                        [16384],
                         [26998],
                         [16737],
                         [17838],
@@ -3069,8 +3003,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                         [22658],
                     ],
                     [
-                        [16384],
-                        [16384],
                         [16384],
                         [16384],
                         [16384],
@@ -3159,10 +3091,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                     [16384],
                     [16384],
                 ],
-            ])),
-            dc_sign: Align4(cdf2d([
-                [[16000], [13056], [18816]],
-                [[15232], [12928], [17280]],
             ])),
         },
         CdfCoefContext {
@@ -3935,8 +3863,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
             eob_hi_bit: Align4(cdf3d([
                 [
                     [
-                        [16384],
-                        [16384],
                         [20177],
                         [20789],
                         [20262],
@@ -3948,8 +3874,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                         [16384],
                     ],
                     [
-                        [16384],
-                        [16384],
                         [21416],
                         [20855],
                         [23410],
@@ -3963,8 +3887,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                 ],
                 [
                     [
-                        [16384],
-                        [16384],
                         [20238],
                         [21057],
                         [19159],
@@ -3976,8 +3898,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                         [16384],
                     ],
                     [
-                        [16384],
-                        [16384],
                         [20125],
                         [20559],
                         [21707],
@@ -3991,8 +3911,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                 ],
                 [
                     [
-                        [16384],
-                        [16384],
                         [19941],
                         [20527],
                         [21470],
@@ -4004,8 +3922,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                         [16384],
                     ],
                     [
-                        [16384],
-                        [16384],
                         [22752],
                         [25006],
                         [22075],
@@ -4019,8 +3935,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                 ],
                 [
                     [
-                        [16384],
-                        [16384],
                         [21442],
                         [22358],
                         [18503],
@@ -4032,8 +3946,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                         [10556],
                     ],
                     [
-                        [16384],
-                        [16384],
                         [24648],
                         [24949],
                         [20708],
@@ -4047,8 +3959,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                 ],
                 [
                     [
-                        [16384],
-                        [16384],
                         [26064],
                         [22098],
                         [19613],
@@ -4060,8 +3970,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                         [15513],
                     ],
                     [
-                        [16384],
-                        [16384],
                         [16384],
                         [16384],
                         [16384],
@@ -4150,10 +4058,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
                     [16384],
                     [16384],
                 ],
-            ])),
-            dc_sign: Align4(cdf2d([
-                [[16000], [13056], [18816]],
-                [[15232], [12928], [17280]],
             ])),
         },
     ],
@@ -4613,6 +4517,10 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
             [[32450], [7946], [129]],
         ])),
         pal_uv: Align4(cdf1d([[32461], [21488]])),
+        dc_sign: Align4(cdf2d([
+            [[16000], [13056], [18816]],
+            [[15232], [12928], [17280]],
+        ])),
         intrabc: Align4(cdf0d([30531])),
     },
     mi: CdfModeInterContext {
@@ -4715,22 +4623,17 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
             [5123, 23606],
             [19419, 26810],
             [5391, 25528],
-            [0; 2],
+            [0, 0],
             [28799, 31390],
             [4738, 24765],
             [7651, 24760],
-            [0; 2],
-            [0; 2],
-            [0; 2],
-            [0; 2],
         ])),
         interintra_mode: Align8(cdf1d([
-            [8192, 16384, 24576],
             [1875, 11082, 27332],
             [2473, 9996, 26388],
             [4238, 11537, 25926],
         ])),
-        interintra: Align4(cdf1d([[16384], [26887], [27597], [30237], [0], [0], [0]])),
+        interintra: Align4(cdf1d([[26887], [27597], [30237]])),
         interintra_wedge: Align4(cdf1d([
             [20036],
             [24957],
@@ -4817,10 +4720,6 @@ static DEFAULT_CDF: CdfDefaultContext = CdfDefaultContext {
             [23664],
             [9371],
             [10437],
-            [0],
-            [0],
-            [0],
-            [0],
         ])),
     },
     mv: CdfDefaultMvContext {
@@ -4986,9 +4885,8 @@ pub(crate) fn rav1d_cdf_thread_update(
     update_cdf_4d!(TxfmSize::NUM_SQUARE, 2, 4, 2, coef.eob_base_tok);
     update_cdf_4d!(TxfmSize::NUM_SQUARE, 2, 41 /*42*/, 3, coef.base_tok);
     update_cdf_4d!(4, 2, 21, 3, coef.br_tok);
-    update_cdf_4d!(TxfmSize::NUM_SQUARE, 2, 11 /*22*/, 1, coef.eob_hi_bit);
+    update_cdf_4d!(TxfmSize::NUM_SQUARE, 2, 9, 1, coef.eob_hi_bit);
     update_cdf_3d!(TxfmSize::NUM_SQUARE, 13, 1, coef.skip);
-    update_cdf_3d!(2, 3, 1, coef.dc_sign);
 
     for k in 0..2 {
         update_cdf_2d!(
@@ -5029,6 +4927,7 @@ pub(crate) fn rav1d_cdf_thread_update(
     update_cdf_2d!(3, 1, m.skip);
     update_cdf_3d!(7, 3, 1, m.pal_y);
     update_cdf_2d!(2, 1, m.pal_uv);
+    update_cdf_3d!(2, 3, 1, m.dc_sign);
 
     if hdr.frame_type.is_key_or_intra() {
         return;
@@ -5046,8 +4945,8 @@ pub(crate) fn rav1d_cdf_thread_update(
         Rav1dFilterMode::N_SWITCHABLE_FILTERS as usize - 1,
         mi.filter
     );
-    update_cdf_2d!(4, 3, mi.interintra_mode);
-    update_cdf_2d!(BlockSize::COUNT, 2, mi.motion_mode);
+    update_cdf_2d!(3, 3, mi.interintra_mode);
+    update_cdf_2d!(18, 2, mi.motion_mode);
     update_cdf_2d!(3, 1, mi.skip_mode);
     update_cdf_2d!(6, 1, mi.newmv_mode);
     update_cdf_2d!(2, 1, mi.globalmv_mode);
@@ -5064,9 +4963,9 @@ pub(crate) fn rav1d_cdf_thread_update(
     update_cdf_3d!(2, 3, 1, mi.comp_bwd_ref);
     update_cdf_3d!(3, 3, 1, mi.comp_uni_ref);
     update_cdf_2d!(3, 1, mi.seg_pred);
-    update_cdf_2d!(4, 1, mi.interintra);
+    update_cdf_2d!(3, 1, mi.interintra);
     update_cdf_2d!(7, 1, mi.interintra_wedge);
-    update_cdf_2d!(BlockSize::COUNT, 1, mi.obmc);
+    update_cdf_2d!(18, 1, mi.obmc);
 
     for k in 0..2 {
         update_cdf_1d!(10, mv.comp[k].classes.0);

@@ -279,7 +279,7 @@ pub(crate) struct Rav1dContextRefs {
     pub p: Rav1dThreadPicture,
     pub segmap: Option<DisjointMutArcSlice<SegmentId>>,
     pub refmvs: Option<DisjointMutArcSlice<RefMvsTemporalBlock>>,
-    pub refpoc: [c_uint; 7],
+    pub refpoc: [u8; 7],
 }
 
 pub(crate) enum Rav1dContextTaskType {
@@ -758,8 +758,8 @@ pub(crate) struct Rav1dFrameData {
     pub ref_mvs: [Option<DisjointMutArcSlice<RefMvsTemporalBlock>>; 7],
     pub cur_segmap: Option<DisjointMutArcSlice<SegmentId>>, // Previously pooled.
     pub prev_segmap: Option<DisjointMutArcSlice<SegmentId>>,
-    pub refpoc: [c_uint; 7],
-    pub refrefpoc: [[c_uint; 7]; 7],
+    pub refpoc: [u8; 7],
+    pub refrefpoc: [[u8; 7]; 7],
     pub gmv_warp_allowed: [u8; 7],
     pub out_cdf: CdfThreadContext,
     pub tiles: Vec<Rav1dTileGroup>,

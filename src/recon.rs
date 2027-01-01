@@ -712,6 +712,7 @@ fn decode_coefs<BD: BitDepth>(
         );
     }
     let eob = if eob_bin > 1 {
+        let eob_bin = eob_bin - 2;
         let eob_hi_bit_cdf =
             &mut ts_c.cdf.coef.eob_hi_bit[t_dim.ctx as usize][chroma][eob_bin as usize];
         let eob_hi_bit = rav1d_msac_decode_bool_adapt(&mut ts_c.msac, eob_hi_bit_cdf) as u32;
@@ -722,8 +723,8 @@ fn decode_coefs<BD: BitDepth>(
             );
         }
         // Computed as `u32` to avoid 16-bit immediates (length-changing prefixes).
-        let eob = ((eob_hi_bit | 2) << (eob_bin - 2))
-            | rav1d_msac_decode_bools(&mut ts_c.msac, eob_bin - 2) as u32;
+        let eob =
+            ((eob_hi_bit | 2) << eob_bin) | rav1d_msac_decode_bools(&mut ts_c.msac, eob_bin) as u32;
         if dbg {
             println!("Post-eob[{}]: r={}", eob, ts_c.msac.rng);
         }
@@ -1186,7 +1187,7 @@ fn decode_coefs<BD: BitDepth>(
         });
     } else {
         dc_sign_ctx = get_dc_sign_ctx(tx, a, l) as c_int;
-        let dc_sign_cdf = &mut ts_c.cdf.coef.dc_sign[chroma][dc_sign_ctx as usize];
+        let dc_sign_cdf = &mut ts_c.cdf.m.dc_sign[chroma][dc_sign_ctx as usize];
         dc_sign = rav1d_msac_decode_bool_adapt(&mut ts_c.msac, dc_sign_cdf) as c_int;
         if dbg {
             println!(
