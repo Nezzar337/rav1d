@@ -2113,13 +2113,32 @@ fn parse_tile_hdr(tiling: &Rav1dFrameHeaderTiling, gb: &mut GetBits) -> Rav1dTil
     }
 }
 
+pub(crate) fn rav1d_reset_frame(state: &mut Rav1dState) {
+    state.tiles.clear();
+    state.n_tiles = 0;
+    state.frame_hdr = None;
+    state.frame_hdr_props = Default::default();
+}
+
+fn incomplete_frame(c: &Rav1dContext, state: &mut Rav1dState) {
+    writeln!(c.logger, "Frame is missing tile data");
+    state.cached_error = Some(Rav1dError::InvalidArgument);
+    state.cached_error_props = state
+        .tiles
+        .first()
+        .map(|tile| &tile.data.m)
+        .unwrap_or(&state.frame_hdr_props)
+        .clone();
+    rav1d_reset_frame(state);
+}
+
 fn parse_obus(
     c: &Rav1dContext,
     state: &mut Rav1dState,
     r#in: &CArc<[u8]>,
     props: &Rav1dDataProps,
     gb: &mut GetBits,
-) -> Rav1dResult<()> {
+) -> Rav1dResult<usize> {
     fn skip(state: &mut Rav1dState) {
         // update refs with only the headers in case we skip the frame
         for i in 0..8 {
@@ -2130,8 +2149,7 @@ fn parse_obus(
             }
         }
 
-        let _ = mem::take(&mut state.frame_hdr);
-        state.n_tiles = 0;
+        rav1d_reset_frame(state);
     }
 
     // obu header
@@ -2177,7 +2195,7 @@ fn parse_obus(
         let in_temporal_layer = (state.operating_point_idc >> temporal_id & 1) as c_int;
         let in_spatial_layer = (state.operating_point_idc >> spatial_id + 8 & 1) as c_int;
         if in_temporal_layer == 0 || in_spatial_layer == 0 {
-            return Ok(());
+            return Ok(gb.len());
         }
     }
 
@@ -2253,15 +2271,20 @@ fn parse_obus(
             // this is a new video sequence and can't use any previous state.
             // Free that state.
 
-            match &state.seq_hdr {
+            let new_seq = state
+                .seq_hdr
+                .as_ref()
+                .map(|c_seq_hdr| !seq_hdr.eq_without_operating_parameter_info(c_seq_hdr));
+            match new_seq {
                 None => {
-                    state.frame_hdr = None;
                     state.frame_flags |= PictureFlags::NEW_SEQUENCE;
                 }
-                Some(c_seq_hdr) if !seq_hdr.eq_without_operating_parameter_info(&c_seq_hdr) => {
+                Some(true) => {
                     // See 7.5, `operating_parameter_info` is allowed to change in
                     // sequence headers of a single sequence.
-                    state.frame_hdr = None;
+                    if state.frame_hdr.is_some() {
+                        incomplete_frame(c, state);
+                    }
                     let _ = mem::take(&mut state.content_light);
                     let _ = mem::take(&mut state.mastering_display);
                     for i in 0..8 {
@@ -2274,19 +2297,24 @@ fn parse_obus(
                     }
                     state.frame_flags |= PictureFlags::NEW_SEQUENCE;
                 }
-                Some(c_seq_hdr)
-                    if seq_hdr.operating_parameter_info != c_seq_hdr.operating_parameter_info =>
+                Some(false)
+                    if seq_hdr.operating_parameter_info
+                        != state.seq_hdr.as_ref().unwrap().operating_parameter_info =>
                 {
                     // If operating_parameter_info changed, signal it
                     state.frame_flags |= PictureFlags::NEW_OP_PARAMS_INFO;
                 }
-                _ => {}
+                Some(false) => {}
             }
             state.seq_hdr = Some(Arc::new(DRav1d::from_rav1d(seq_hdr))); // TODO(kkysen) fallible allocation
         }
         Some(Rav1dObuType::RedundantFrameHdr) if state.frame_hdr.is_some() => {}
         Some(Rav1dObuType::RedundantFrameHdr | Rav1dObuType::Frame | Rav1dObuType::FrameHdr) => {
-            state.frame_hdr = None;
+            if state.frame_hdr.is_some() {
+                incomplete_frame(c, state);
+                return Ok(0); // parse this OBU after the error has been returned
+            }
+            assert!(state.tiles.is_empty() && state.n_tiles == 0);
             // TODO(kkysen) C originally re-used this allocation,
             // but it was also pooling, which we've dropped for now.
 
@@ -2300,8 +2328,6 @@ fn parse_obus(
             )
             .inspect_err(|_| writeln!(c.logger, "Error parsing frame header"))?;
 
-            state.tiles.clear();
-            state.n_tiles = 0;
             if r#type != Some(Rav1dObuType::Frame) {
                 // This is actually a frame header OBU,
                 // so read the trailing bit and check for overrun.
@@ -2327,6 +2353,9 @@ fn parse_obus(
                 }
             }
 
+            if frame_hdr.show_existing_frame == 0 {
+                state.frame_hdr_props = props.clone();
+            }
             state.frame_hdr = Some(Arc::new(DRav1d::from_rav1d(frame_hdr))); // TODO(kkysen) fallible allocation
 
             if r#type == Some(Rav1dObuType::Frame) {
@@ -2443,7 +2472,7 @@ fn parse_obus(
         }
     }
 
-    if let (Some(_), Some(frame_hdr)) = (state.seq_hdr.as_ref(), state.frame_hdr.as_ref()) {
+    if let Some(frame_hdr) = state.frame_hdr.as_ref() {
         let frame_hdr = &***frame_hdr;
         if frame_hdr.show_existing_frame != 0 {
             match state.refs[frame_hdr.existing_frame_idx as usize]
@@ -2457,10 +2486,12 @@ fn parse_obus(
                 Rav1dFrameType::Inter | Rav1dFrameType::Switch
                     if c.decode_frame_type > Rav1dDecodeFrameType::Reference =>
                 {
-                    return Ok(skip(state));
+                    skip(state);
+                    return Ok(gb.len());
                 }
                 Rav1dFrameType::Intra if c.decode_frame_type > Rav1dDecodeFrameType::Intra => {
-                    return Ok(skip(state));
+                    skip(state);
+                    return Ok(gb.len());
                 }
                 _ => {}
             }
@@ -2576,7 +2607,7 @@ fn parse_obus(
                     let _ = mem::take(&mut state.refs[i as usize].refmvs);
                 }
             }
-            state.frame_hdr = None;
+            rav1d_reset_frame(state);
         } else if state.n_tiles == frame_hdr.tiling.cols as c_int * frame_hdr.tiling.rows as c_int {
             match frame_hdr.frame_type {
                 Rav1dFrameType::Inter | Rav1dFrameType::Switch
@@ -2584,28 +2615,26 @@ fn parse_obus(
                         || c.decode_frame_type == Rav1dDecodeFrameType::Reference
                             && frame_hdr.refresh_frame_flags == 0 =>
                 {
-                    return Ok(skip(state));
+                    skip(state);
+                    return Ok(gb.len());
                 }
                 Rav1dFrameType::Intra
                     if c.decode_frame_type > Rav1dDecodeFrameType::Intra
                         || c.decode_frame_type == Rav1dDecodeFrameType::Reference
                             && frame_hdr.refresh_frame_flags == 0 =>
                 {
-                    return Ok(skip(state));
+                    skip(state);
+                    return Ok(gb.len());
                 }
                 _ => {}
             }
-            if state.tiles.is_empty() {
-                return Err(Rav1dError::InvalidArgument);
-            }
-            rav1d_submit_frame(c, state)?;
-            assert!(state.tiles.is_empty());
-            state.frame_hdr = None;
-            state.n_tiles = 0;
+            let res = rav1d_submit_frame(c, state);
+            rav1d_reset_frame(state);
+            res?;
         }
     }
 
-    Ok(())
+    Ok(gb.len())
 }
 
 pub(crate) fn rav1d_parse_obus(
@@ -2616,19 +2645,18 @@ pub(crate) fn rav1d_parse_obus(
 ) -> Rav1dResult<usize> {
     let gb = &mut GetBits::new(r#in);
 
-    parse_obus(c, state, r#in, props, gb)
-        .inspect_err(|_| {
-            writeln!(
-                c.logger,
-                "{}",
-                if gb.has_error() != 0 {
-                    "Overrun in OBU bit buffer"
-                } else {
-                    "Error parsing OBU data"
-                }
-            );
-        })
-        .map(|_| gb.len())
+    parse_obus(c, state, r#in, props, gb).inspect_err(|_| {
+        rav1d_reset_frame(state);
+        writeln!(
+            c.logger,
+            "{}",
+            if gb.has_error() != 0 {
+                "Overrun in OBU bit buffer"
+            } else {
+                "Error parsing OBU data"
+            }
+        );
+    })
 }
 
 #[test]

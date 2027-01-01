@@ -206,7 +206,7 @@ use crate::internal::{
 };
 use crate::iter::wrapping_iter;
 use crate::log::{Rav1dLog as _, Rav1dLogger};
-use crate::obu::{rav1d_parse_obus, rav1d_parse_sequence_header};
+use crate::obu::{rav1d_parse_obus, rav1d_parse_sequence_header, rav1d_reset_frame};
 use crate::picture::{rav1d_picture_alloc_copy, PictureFlags};
 use crate::send_sync_non_null::SendSyncNonNull;
 use crate::thread_task::{rav1d_task_delayed_fg, rav1d_worker_task, FRAME_ERROR};
@@ -826,12 +826,12 @@ pub(crate) fn rav1d_flush(c: &Rav1dContext) {
 
     let old_state = mem::take(state);
     state.tiles = old_state.tiles;
-    state.n_tiles = old_state.n_tiles;
     state.frame_thread = old_state.frame_thread;
     state.operating_point_idc = old_state.operating_point_idc;
     state.max_spatial_id = old_state.max_spatial_id;
     state.frame_flags = old_state.frame_flags;
     state.event_flags = old_state.event_flags;
+    rav1d_reset_frame(state);
 
     if c.fc.len() == 1 && c.tc.len() == 1 {
         return;
