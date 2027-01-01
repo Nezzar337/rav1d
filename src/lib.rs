@@ -1082,9 +1082,8 @@ pub unsafe extern "C" fn dav1d_data_props_unref(props: Option<NonNull<Dav1dDataP
 mod tests {
     use std::ptr::NonNull;
 
-    use crate::dav1d_data_create;
-    use crate::dav1d_data_unref;
     use crate::include::dav1d::data::Dav1dData;
+    use crate::{dav1d_data_create, dav1d_data_unref};
 
     /// Test the `dav1d_data_create` contract that the caller writes the OBUs
     /// into the returned buffer after the call has already wrapped it (#1514).
