@@ -532,6 +532,9 @@ fn output_image(c: &Rav1dContext, state: &mut Rav1dState, out: &mut Rav1dPicture
         *out = mem::take(&mut r#in.p);
     } else {
         res = rav1d_apply_grain(c, out, &r#in.p);
+        if res.is_err() {
+            state.cached_error_props = r#in.p.m.clone();
+        }
     }
     let _ = mem::take(r#in);
 
@@ -637,8 +640,9 @@ fn gen_picture(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResult {
     let Some(mut r#in) = r#in else { return Ok(()) };
     while !r#in.is_empty() {
         let len = rav1d_parse_obus(c, state, &r#in, &props);
-        if let Ok(len) = len {
-            r#in.slice_in_place(len..);
+        match &len {
+            Ok(len) => r#in.slice_in_place(*len..),
+            Err(_) => state.cached_error_props = props.clone(),
         }
         // Note that [`output_picture_ready`] doesn't read [`Rav1dContext::in_0`].
         if output_picture_ready(c, state, false) {

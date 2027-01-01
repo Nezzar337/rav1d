@@ -2617,7 +2617,6 @@ pub(crate) fn rav1d_parse_obus(
 
     parse_obus(c, state, r#in, props, gb)
         .inspect_err(|_| {
-            state.cached_error_props = props.clone();
             writeln!(
                 c.logger,
                 "{}",

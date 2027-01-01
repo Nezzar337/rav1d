@@ -5108,8 +5108,6 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
         fc: &Rav1dFrameContext,
         f: &mut Rav1dFrameData,
         out: &mut Rav1dThreadPicture,
-        cached_error_props: &mut Rav1dDataProps,
-        m: &Rav1dDataProps,
     ) {
         fc.task_thread.error.store(1, Ordering::Relaxed);
         let _ = mem::take(&mut *fc.in_cdf.try_write().unwrap());
@@ -5128,7 +5126,6 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
         let _ = mem::take(&mut f.mvs);
         let _ = mem::take(&mut f.seq_hdr);
         let _ = mem::take(&mut f.frame_hdr);
-        *cached_error_props = m.clone();
 
         f.tiles.clear();
         fc.task_thread.finished.store(true, Ordering::SeqCst);
@@ -5143,8 +5140,6 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
                 fc,
                 &mut f,
                 out,
-                &mut state.cached_error_props,
-                &state.in_0.m,
             );
             return Err(Rav1dError::UnsupportedBitstream);
         }
@@ -5164,8 +5159,6 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
                     fc,
                     &mut f,
                     out,
-                    &mut state.cached_error_props,
-                    &state.in_0.m,
                 );
                 return Err(Rav1dError::InvalidArgument);
             }
@@ -5187,8 +5180,6 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
                     fc,
                     &mut f,
                     out,
-                    &mut state.cached_error_props,
-                    &state.in_0.m,
                 );
                 return Err(Rav1dError::InvalidArgument);
             }
@@ -5234,8 +5225,6 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
                     fc,
                     &mut f,
                     out,
-                    &mut state.cached_error_props,
-                    &state.in_0.m,
                 );
                 return Err(e);
             }
@@ -5275,8 +5264,6 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
             fc,
             &mut f,
             out,
-            &mut state.cached_error_props,
-            &state.in_0.m,
         );
         return res;
     }
@@ -5290,7 +5277,7 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
         let res =
             rav1d_picture_alloc_copy(&c.logger, &mut f.cur, frame_hdr.size.width[0], &f.sr_cur.p);
         if res.is_err() {
-            on_error(fc, f, out, &mut state.cached_error_props, &state.in_0.m);
+            on_error(fc, f, out);
             return res;
         }
     } else {
@@ -5460,8 +5447,6 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
                 fc,
                 &mut f,
                 &mut state.out,
-                &mut state.cached_error_props,
-                &state.in_0.m,
             );
             return res;
         }
