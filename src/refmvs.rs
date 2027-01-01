@@ -799,8 +799,8 @@ fn add_temporal_candidate_outlined(
 #[inline]
 fn mv_apply_sign_bool(v: Mv, s: bool) -> Mv {
     Mv {
-        y: apply_sign_bool(v.y as c_int, s) as i16,
-        x: apply_sign_bool(v.x as c_int, s) as i16,
+        y: apply_sign_bool(v.y as i32, s) as i16,
+        x: apply_sign_bool(v.x as i32, s) as i16,
     }
 }
 
