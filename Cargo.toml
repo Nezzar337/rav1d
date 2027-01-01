@@ -32,7 +32,7 @@ static_assertions = "1.1.0"
 # so a new major version of `strum` is a breaking change for `rav1d`.
 strum = { version = "0.26", features = ["derive"] }
 to_method = "1.1.0"
-zerocopy = { version = "0.7.32", features = ["derive"] }
+zerocopy = { version = "0.8.66", features = ["derive"] }
 
 [build-dependencies]
 cc = "1.0.79"
