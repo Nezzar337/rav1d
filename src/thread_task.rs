@@ -880,9 +880,13 @@ pub fn rav1d_worker_task(task_thread: Arc<Rav1dTaskContextTaskThread>) {
             // run decoding tasks last
             while (ttd.cur.get() as usize) < c.fc.len() {
                 let first = ttd.first.load(Ordering::SeqCst);
-                let fc = &c.fc[(first + ttd.cur.get()) as usize % c.fc.len()];
+                let cur = ttd.cur.get();
+                let fc = &c.fc[(first + cur) as usize % c.fc.len()];
                 let tasks = &fc.task_thread.tasks;
-                tasks.merge_pending_frame(c);
+                // merging can move cur back to an earlier frame
+                if tasks.merge_pending_frame(c) && ttd.cur.get() != cur {
+                    continue;
+                }
                 let mut prev_t = tasks.cur_prev.get();
                 // Take the read lock once for the whole list walk
                 // instead of once per task.
