@@ -5227,7 +5227,11 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
 
     // We must take itut_t35 out of the context before the call so borrowck can
     // see we mutably borrow `c.itut_t35` disjointly from the task thread lock.
-    let itut_t35 = mem::take(&mut state.itut_t35);
+    let itut_t35 = if f.frame_hdr.as_ref().unwrap().show_frame != 0 {
+        mem::take(&mut state.itut_t35)
+    } else {
+        Vec::new()
+    };
     let res = rav1d_thread_picture_alloc(
         &c.fc,
         &c.logger,
