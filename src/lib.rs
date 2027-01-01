@@ -206,7 +206,7 @@ use crate::internal::{
 };
 use crate::iter::wrapping_iter;
 use crate::log::{Rav1dLog as _, Rav1dLogger};
-use crate::obu::{rav1d_parse_obus, rav1d_parse_sequence_header};
+use crate::obu::{rav1d_parse_obus, rav1d_parse_sequence_header, rav1d_reset_frame};
 use crate::picture::{rav1d_picture_alloc_copy, PictureFlags};
 use crate::send_sync_non_null::SendSyncNonNull;
 use crate::thread_task::{rav1d_task_delayed_fg, rav1d_worker_task, FRAME_ERROR};
@@ -532,6 +532,9 @@ fn output_image(c: &Rav1dContext, state: &mut Rav1dState, out: &mut Rav1dPicture
         *out = mem::take(&mut r#in.p);
     } else {
         res = rav1d_apply_grain(c, out, &r#in.p);
+        if res.is_err() {
+            state.error_props = r#in.p.m.clone();
+        }
     }
     let _ = mem::take(r#in);
 
@@ -604,12 +607,17 @@ fn drain_picture(c: &Rav1dContext, state: &mut Rav1dState, out: &mut Rav1dPictur
         mem::take(&mut *fc.task_thread.retval.try_lock().unwrap())
             .err_or(())
             .inspect_err(|_| {
-                state.cached_error_props = out_delayed.p.m.clone();
+                state.error_props = out_delayed.p.m.clone();
                 let _ = mem::take(out_delayed);
             })?;
         if out_delayed.p.data.is_some() {
             let progress = out_delayed.progress.as_ref().unwrap()[1].load(Ordering::Relaxed);
-            if (out_delayed.visible || c.output_invisible_frames) && progress != FRAME_ERROR {
+            if progress == FRAME_ERROR {
+                state.error_props = out_delayed.p.m.clone();
+                let _ = mem::take(out_delayed);
+                return Err(Rav1dError::InvalidArgument);
+            }
+            if out_delayed.visible || c.output_invisible_frames {
                 state.out = out_delayed.clone();
                 state.event_flags |= out_delayed.flags.into();
             }
@@ -636,10 +644,14 @@ fn gen_picture(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResult {
     } = mem::take(&mut state.in_0);
     let Some(mut r#in) = r#in else { return Ok(()) };
     while !r#in.is_empty() {
-        let len = rav1d_parse_obus(c, state, &r#in, &props);
-        if let Ok(len) = len {
-            r#in.slice_in_place(len..);
-        }
+        let len = match rav1d_parse_obus(c, state, &r#in, &props) {
+            Ok(len) => len,
+            Err(err) => {
+                state.error_props = props;
+                return Err(err);
+            }
+        };
+        r#in.slice_in_place(len..);
         // Note that [`output_picture_ready`] doesn't read [`Rav1dContext::in_0`].
         if output_picture_ready(c, state, false) {
             // Restore into `c` when there's still data left.
@@ -651,7 +663,6 @@ fn gen_picture(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResult {
             }
             break;
         }
-        len?;
     }
     Ok(())
 }
@@ -705,7 +716,10 @@ pub(crate) fn rav1d_get_picture(c: &Rav1dContext, out: &mut Rav1dPicture) -> Rav
     let state = &mut *c.state.try_lock().unwrap();
     let drain = mem::replace(&mut state.drain, true);
     gen_picture(c, state)?;
-    mem::take(&mut state.cached_error).err_or(())?;
+    if let Some(err) = mem::take(&mut state.cached_error) {
+        state.error_props = mem::take(&mut state.cached_error_props);
+        return Err(err);
+    }
     if output_picture_ready(c, state, c.fc.len() == 1) {
         return output_image(c, state, out);
     }
@@ -812,12 +826,12 @@ pub(crate) fn rav1d_flush(c: &Rav1dContext) {
 
     let old_state = mem::take(state);
     state.tiles = old_state.tiles;
-    state.n_tiles = old_state.n_tiles;
     state.frame_thread = old_state.frame_thread;
     state.operating_point_idc = old_state.operating_point_idc;
     state.max_spatial_id = old_state.max_spatial_id;
     state.frame_flags = old_state.frame_flags;
     state.event_flags = old_state.event_flags;
+    rav1d_reset_frame(state);
 
     if c.fc.len() == 1 && c.tc.len() == 1 {
         return;
@@ -945,7 +959,7 @@ pub unsafe extern "C" fn dav1d_get_decode_error_data_props(
         // It has not yet been passed to `dav1d_close` and thus not to `RawArc::into_arc` yet.
         let c = unsafe { c.as_ref() };
         let state = &mut *c.state.try_lock().unwrap();
-        let props_rust = mem::take(&mut state.cached_error_props);
+        let props_rust = mem::take(&mut state.error_props);
         let props_c = props_rust.into();
         // SAFETY: `out` is safety to write to.
         unsafe { out.as_ptr().write(props_c) };

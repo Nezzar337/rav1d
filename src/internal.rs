@@ -324,6 +324,7 @@ pub struct Rav1dState {
     pub(crate) n_tiles: c_int,
     pub(crate) seq_hdr: Option<Arc<DRav1d<Rav1dSequenceHeader, Dav1dSequenceHeader>>>, // TODO(kkysen) Previously pooled.
     pub(crate) frame_hdr: Option<Arc<DRav1d<Rav1dFrameHeader, Dav1dFrameHeader>>>, // TODO(kkysen) Previously pooled.
+    pub(crate) frame_hdr_props: Rav1dDataProps,
     pub(crate) content_light: Option<Arc<Rav1dContentLightLevel>>,
     pub(crate) mastering_display: Option<Arc<Rav1dMasteringDisplay>>,
 
@@ -358,6 +359,7 @@ pub struct Rav1dState {
     pub(crate) frame_flags: PictureFlags,
     pub(crate) event_flags: Rav1dEventFlags,
     pub(crate) cached_error_props: Rav1dDataProps,
+    pub(crate) error_props: Rav1dDataProps,
     pub(crate) cached_error: Option<Rav1dError>,
 }
 

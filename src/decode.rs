@@ -28,7 +28,6 @@ use crate::extensions::OptionError as _;
 use crate::include::common::attributes::ctz;
 use crate::include::common::bitdepth::BPC;
 use crate::include::common::intops::{apply_sign64, clip, clip_u8, iclip};
-use crate::include::dav1d::common::Rav1dDataProps;
 use crate::include::dav1d::headers::{
     Rav1dFilterMode, Rav1dFrameHeader, Rav1dFrameHeaderTiling, Rav1dPixelLayout,
     Rav1dRestorationType, Rav1dSequenceHeader, Rav1dTxfmMode, Rav1dWarpedMotionParams,
@@ -4617,9 +4616,9 @@ pub(crate) fn rav1d_decode_frame_init(c: &Rav1dContext, fc: &Rav1dFrameContext) 
     f.lf.mask.clear();
     // TODO: Fallible allocation.
     f.lf.mask.resize_with(num_sb128 as usize, Default::default);
-    // over-allocate by 3 bytes since some of the SIMD implementations
-    // index this from the level type and can thus over-read by up to 3 bytes.
-    f.lf.level.resize(4 * num_sb128 as usize * 32 * 32 + 3, 0); // TODO: Fallible allocation
+    // over-allocate by 16 bytes since some of the SIMD implementations
+    // use 16-byte loads which can over-read by up to 13 bytes.
+    f.lf.level.resize(4 * num_sb128 as usize * 32 * 32 + 16, 0); // TODO: Fallible allocation
     if c.fc.len() > 1 {
         // TODO: Fallible allocation
         f.frame_thread
@@ -5088,7 +5087,10 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
             let _ = mem::take(out_delayed);
         } else if out_delayed.p.data.is_some() {
             let progress = out_delayed.progress.as_ref().unwrap()[1].load(Ordering::Relaxed);
-            if (out_delayed.visible || c.output_invisible_frames) && progress != FRAME_ERROR {
+            if progress == FRAME_ERROR {
+                state.cached_error = Some(Rav1dError::InvalidArgument);
+                state.cached_error_props = out_delayed.p.m.clone();
+            } else if out_delayed.visible || c.output_invisible_frames {
                 state.out = out_delayed.clone();
                 state.event_flags |= out_delayed.flags.into();
             }
@@ -5108,8 +5110,6 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
         fc: &Rav1dFrameContext,
         f: &mut Rav1dFrameData,
         out: &mut Rav1dThreadPicture,
-        cached_error_props: &mut Rav1dDataProps,
-        m: &Rav1dDataProps,
     ) {
         fc.task_thread.error.store(1, Ordering::Relaxed);
         let _ = mem::take(&mut *fc.in_cdf.try_write().unwrap());
@@ -5128,7 +5128,6 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
         let _ = mem::take(&mut f.mvs);
         let _ = mem::take(&mut f.seq_hdr);
         let _ = mem::take(&mut f.frame_hdr);
-        *cached_error_props = m.clone();
 
         f.tiles.clear();
         fc.task_thread.finished.store(true, Ordering::SeqCst);
@@ -5143,8 +5142,6 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
                 fc,
                 &mut f,
                 out,
-                &mut state.cached_error_props,
-                &state.in_0.m,
             );
             return Err(Rav1dError::UnsupportedBitstream);
         }
@@ -5164,8 +5161,6 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
                     fc,
                     &mut f,
                     out,
-                    &mut state.cached_error_props,
-                    &state.in_0.m,
                 );
                 return Err(Rav1dError::InvalidArgument);
             }
@@ -5187,8 +5182,6 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
                     fc,
                     &mut f,
                     out,
-                    &mut state.cached_error_props,
-                    &state.in_0.m,
                 );
                 return Err(Rav1dError::InvalidArgument);
             }
@@ -5234,8 +5227,6 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
                     fc,
                     &mut f,
                     out,
-                    &mut state.cached_error_props,
-                    &state.in_0.m,
                 );
                 return Err(e);
             }
@@ -5275,8 +5266,6 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
             fc,
             &mut f,
             out,
-            &mut state.cached_error_props,
-            &state.in_0.m,
         );
         return res;
     }
@@ -5290,7 +5279,7 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
         let res =
             rav1d_picture_alloc_copy(&c.logger, &mut f.cur, frame_hdr.size.width[0], &f.sr_cur.p);
         if res.is_err() {
-            on_error(fc, f, out, &mut state.cached_error_props, &state.in_0.m);
+            on_error(fc, f, out);
             return res;
         }
     } else {
@@ -5460,8 +5449,6 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
                 fc,
                 &mut f,
                 &mut state.out,
-                &mut state.cached_error_props,
-                &state.in_0.m,
             );
             return res;
         }
