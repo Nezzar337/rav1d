@@ -7,7 +7,7 @@ use std::{cmp, iter, mem, slice};
 use bitflags::bitflags;
 use libc::ptrdiff_t;
 use to_method::To;
-use zerocopy::{AsBytes, FromBytes, FromZeroes};
+use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout};
 
 use crate::align::AlignedVec64;
 use crate::cpu::CpuFlags;
@@ -53,7 +53,7 @@ impl LrEdgeFlags {
     }
 }
 
-#[derive(FromZeroes, FromBytes, AsBytes)]
+#[derive(FromBytes, IntoBytes, Immutable, KnownLayout)]
 #[repr(C)]
 pub struct LooprestorationParamsSgr {
     pub s0: u32,
@@ -71,7 +71,7 @@ pub struct LooprestorationParamsSgr {
 #[repr(C)]
 #[repr(align(16))]
 pub struct LooprestorationParams {
-    /// [`Align16`] moved to [`Self`] because we can't `#[derive(`[`AsBytes`]`)]` on it due to generics.
+    /// [`Align16`] moved to [`Self`] because we can't `#[derive(`[`IntoBytes`]`)]` on it due to generics.
     ///
     /// [`Align16`]: crate::align::Align16
     pub filter: [[i16; 8]; 2],
@@ -86,7 +86,9 @@ impl LooprestorationParams {
         let _: () = assert!(
             mem::align_of::<LooprestorationParams>() >= mem::align_of::<LooprestorationParamsSgr>()
         );
-        FromBytes::ref_from_prefix(AsBytes::as_bytes(&self.filter)).unwrap()
+        FromBytes::ref_from_prefix(IntoBytes::as_bytes(&self.filter))
+            .unwrap()
+            .0
     }
 
     pub fn sgr_mut(&mut self) -> &mut LooprestorationParamsSgr {
@@ -97,7 +99,9 @@ impl LooprestorationParams {
         const _: () = assert!(
             mem::align_of::<LooprestorationParams>() >= mem::align_of::<LooprestorationParamsSgr>()
         );
-        FromBytes::mut_from_prefix(AsBytes::as_bytes_mut(&mut self.filter)).unwrap()
+        FromBytes::mut_from_prefix(IntoBytes::as_mut_bytes(&mut self.filter))
+            .unwrap()
+            .0
     }
 }
 
