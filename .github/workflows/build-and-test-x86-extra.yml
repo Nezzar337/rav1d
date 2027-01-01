@@ -5,6 +5,7 @@ on:
     branches:
       - '**argon**' # Run when pushing branches that have argon in the name
       - 'main' # Run on each change to main
+      - 'engine-main'
   # schedule:
   # - cron: '0 12 * * 1-5' # Run at 12pm UTC (5am Pacific Time) Monday-Friday
 jobs:
