@@ -10,15 +10,34 @@ use crate::include::dav1d::picture::Rav1dPicture;
 use crate::internal::GrainBD;
 use crate::strided::Strided as _;
 
-fn generate_scaling<BD: BitDepth>(bd: BD, points: &[[u8; 2]]) -> BD::Scaling {
+/// For highbd only, whether the film grain DSP functions should take the
+/// full LUT (`false`) or interpolate the 256-entry LUT themselves (`true`).
+#[inline]
+fn no_interp_scaling<BD: BitDepth>() -> bool {
+    #[cfg(all(feature = "asm", target_arch = "x86_64"))]
+    {
+        use crate::cpu::{rav1d_get_cpu_flags, CpuFlags};
+
+        if BD::BPC != BPC::BPC8 {
+            let flags = rav1d_get_cpu_flags();
+            return flags.contains(CpuFlags::AVX2 | CpuFlags::AVX512ICL);
+        }
+    }
+    false
+}
+
+fn generate_scaling<BD: BitDepth>(bd: BD, points: &[[u8; 2]], no_interp: bool) -> BD::Scaling {
     let mut scaling_array = ArrayDefault::default();
 
     if points.is_empty() {
         return scaling_array;
     }
 
-    let shift_x = bd.bitdepth() - 8;
-    let scaling_size = 1 << bd.bitdepth();
+    let (shift_x, scaling_size) = if BD::BPC != BPC::BPC8 && no_interp {
+        (0, 256)
+    } else {
+        (bd.bitdepth() - 8, 1 << bd.bitdepth())
+    };
     let scaling = scaling_array.as_mut();
 
     // Fill up the preceding entries with the initial value
@@ -47,7 +66,7 @@ fn generate_scaling<BD: BitDepth>(bd: BD, points: &[[u8; 2]]) -> BD::Scaling {
     let n = (points[points.len() - 1][0] as usize) << shift_x;
     scaling[n..][..scaling_size - n].fill(points[points.len() - 1][1]);
 
-    if BD::BPC != BPC::BPC8 {
+    if BD::BPC != BPC::BPC8 && !no_interp {
         let pad = 1 << shift_x;
         let rnd = pad >> 1;
         for ps in points.windows(2) {
@@ -95,9 +114,19 @@ pub(crate) fn rav1d_prep_grain<BD: BitDepth>(
 
     // Generate scaling LUTs as needed
     let bd = BD::from_c((1 << r#in.p.bpc) - 1);
-    scaling[0] = generate_scaling::<BD>(bd, &data.y_points[..data.num_y_points as usize]);
-    scaling[1] = generate_scaling::<BD>(bd, &data.uv_points[0][..data.num_uv_points[0] as usize]);
-    scaling[2] = generate_scaling::<BD>(bd, &data.uv_points[1][..data.num_uv_points[1] as usize]);
+    let no_interp = no_interp_scaling::<BD>();
+    scaling[0] =
+        generate_scaling::<BD>(bd, &data.y_points[..data.num_y_points as usize], no_interp);
+    scaling[1] = generate_scaling::<BD>(
+        bd,
+        &data.uv_points[0][..data.num_uv_points[0] as usize],
+        no_interp,
+    );
+    scaling[2] = generate_scaling::<BD>(
+        bd,
+        &data.uv_points[1][..data.num_uv_points[1] as usize],
+        no_interp,
+    );
 
     // Copy over the non-modified planes
     // TODO: eliminate in favor of per-plane refs
