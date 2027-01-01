@@ -358,6 +358,7 @@ pub struct Rav1dState {
     pub(crate) frame_flags: PictureFlags,
     pub(crate) event_flags: Rav1dEventFlags,
     pub(crate) cached_error_props: Rav1dDataProps,
+    pub(crate) error_props: Rav1dDataProps,
     pub(crate) cached_error: Option<Rav1dError>,
 }
 

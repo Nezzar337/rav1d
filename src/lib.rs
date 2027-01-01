@@ -533,7 +533,7 @@ fn output_image(c: &Rav1dContext, state: &mut Rav1dState, out: &mut Rav1dPicture
     } else {
         res = rav1d_apply_grain(c, out, &r#in.p);
         if res.is_err() {
-            state.cached_error_props = r#in.p.m.clone();
+            state.error_props = r#in.p.m.clone();
         }
     }
     let _ = mem::take(r#in);
@@ -607,7 +607,7 @@ fn drain_picture(c: &Rav1dContext, state: &mut Rav1dState, out: &mut Rav1dPictur
         mem::take(&mut *fc.task_thread.retval.try_lock().unwrap())
             .err_or(())
             .inspect_err(|_| {
-                state.cached_error_props = out_delayed.p.m.clone();
+                state.error_props = out_delayed.p.m.clone();
                 let _ = mem::take(out_delayed);
             })?;
         if out_delayed.p.data.is_some() {
@@ -639,11 +639,14 @@ fn gen_picture(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResult {
     } = mem::take(&mut state.in_0);
     let Some(mut r#in) = r#in else { return Ok(()) };
     while !r#in.is_empty() {
-        let len = rav1d_parse_obus(c, state, &r#in, &props);
-        match &len {
-            Ok(len) => r#in.slice_in_place(*len..),
-            Err(_) => state.cached_error_props = props.clone(),
-        }
+        let len = match rav1d_parse_obus(c, state, &r#in, &props) {
+            Ok(len) => len,
+            Err(err) => {
+                state.error_props = props;
+                return Err(err);
+            }
+        };
+        r#in.slice_in_place(len..);
         // Note that [`output_picture_ready`] doesn't read [`Rav1dContext::in_0`].
         if output_picture_ready(c, state, false) {
             // Restore into `c` when there's still data left.
@@ -655,7 +658,6 @@ fn gen_picture(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResult {
             }
             break;
         }
-        len?;
     }
     Ok(())
 }
@@ -709,7 +711,10 @@ pub(crate) fn rav1d_get_picture(c: &Rav1dContext, out: &mut Rav1dPicture) -> Rav
     let state = &mut *c.state.try_lock().unwrap();
     let drain = mem::replace(&mut state.drain, true);
     gen_picture(c, state)?;
-    mem::take(&mut state.cached_error).err_or(())?;
+    if let Some(err) = mem::take(&mut state.cached_error) {
+        state.error_props = mem::take(&mut state.cached_error_props);
+        return Err(err);
+    }
     if output_picture_ready(c, state, c.fc.len() == 1) {
         return output_image(c, state, out);
     }
@@ -949,7 +954,7 @@ pub unsafe extern "C" fn dav1d_get_decode_error_data_props(
         // It has not yet been passed to `dav1d_close` and thus not to `RawArc::into_arc` yet.
         let c = unsafe { c.as_ref() };
         let state = &mut *c.state.try_lock().unwrap();
-        let props_rust = mem::take(&mut state.cached_error_props);
+        let props_rust = mem::take(&mut state.error_props);
         let props_c = props_rust.into();
         // SAFETY: `out` is safety to write to.
         unsafe { out.as_ptr().write(props_c) };
