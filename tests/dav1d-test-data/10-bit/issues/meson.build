@@ -23,5 +23,5 @@
 # SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 tests += [
-	['issue_318', files('318_tx_4x4.ivf'), 'fc5b486777f9a70b9697f75dc052a9ac'],
+    ['issue_318', files('318_tx_4x4.ivf'), 'fc5b486777f9a70b9697f75dc052a9ac'],
 ]

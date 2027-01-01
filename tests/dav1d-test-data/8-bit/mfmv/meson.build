@@ -23,5 +23,5 @@
 # SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 tests += [
-	['av1-1-b8-06-mfmv', files('av1-1-b8-06-mfmv.ivf'), 'a61843f9d9d5ed0bd8100044b34d6169'],
+    ['av1-1-b8-06-mfmv', files('av1-1-b8-06-mfmv.ivf'), 'a61843f9d9d5ed0bd8100044b34d6169'],
 ]

@@ -22,8 +22,8 @@
 # (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 # SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-tests += [
-	['test15240', files('test15240.obu'), '29fdb7855a80856b0347d8c50e771d5f'],
-	['test15549_5522_4902', files('test15549_5522_4902.obu'), '1ca9c65f54ec203c7225de08a631f668'],
-	['test16153', files('test16153.obu'), 'a1220a09623ea89fbba44e5f5748e83c'],
+tests_obu += [
+    ['test15240', files('test15240.obu'), '29fdb7855a80856b0347d8c50e771d5f'],
+    ['test15549_5522_4902', files('test15549_5522_4902.obu'), '1ca9c65f54ec203c7225de08a631f668'],
+    ['test16153', files('test16153.obu'), 'a1220a09623ea89fbba44e5f5748e83c'],
 ]

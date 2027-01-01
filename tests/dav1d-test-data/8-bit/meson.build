@@ -23,9 +23,11 @@
 # SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 tests = []
+tests_obu = []
 
 subdir('data')
 subdir('features')
+subdir('film_grain')
 subdir('issues')
 subdir('quantizer')
 subdir('size')
@@ -34,30 +36,29 @@ subdir('resize')
 subdir('cdfupdate')
 subdir('mv')
 subdir('mfmv')
+subdir('vq_suite')
 
 foreach test : tests
-    test(test[0], dav1d, suite: 'testdata-8',
+    test(test[0], dav1d, suite: ['testdata-8', 'testdata'],
          args: dav1d_test_args + ['-i', test[1], '--verify', test[2]])
-    if '@0@'.format(test[1][0]).endswith('.ivf')
+    if get_option('enable_seek_stress')
         test(test[0], seek_stress, suite: 'testdata_seek-stress', timeout: 60,
             args: dav1d_test_args + ['-i', test[1], '--muxer', 'null'])
     endif
 endforeach
-
-subdir('vq_suite')
+foreach test : tests_obu
+    test(test[0], dav1d, suite: ['testdata-8', 'testdata'],
+         args: dav1d_test_args + ['-i', test[1], '--verify', test[2]])
+endforeach
 
 subdir('svc')
 
 # test with film grain applied against dav1d's md5
-test('av1-1-b8-23-film_grain-50', dav1d, suite: 'testdata-8',
-    args: dav1d_test_args + ['-i', files('film_grain/av1-1-b8-23-film_grain-50.ivf'),
-           '--filmgrain',  '1',
-           '--verify', '392a4adc567fa05b210eebe15bcbb491'])
-test('ccvb_film_grain-fg', dav1d, suite: 'testdata-8',
+test('ccvb_film_grain-fg', dav1d, suite: ['testdata-8', 'testdata'],
     args: dav1d_test_args + ['-i', files('features/ccvb_film_grain.ivf'),
            '--filmgrain',  '1',
            '--verify', 'a934b6263b7009746cce5f5bd33224f1'])
-test('309_odd_width', dav1d, suite: 'testdata-8',
+test('issue_309', dav1d, suite: ['testdata-8', 'testdata'],
     args: dav1d_test_args + ['-i', files('issues/309_odd_width.ivf'),
            '--filmgrain',  '1',
            '--verify', '30d31f7c74575e58366898534a87841d'])

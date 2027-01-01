@@ -23,5 +23,5 @@
 # SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 tests += [
-	['av1-1-b8-02-allintra', files('av1-1-b8-02-allintra.ivf'), '4f00f5a1a173a99c1bf0406dea809182'],
+    ['av1-1-b8-02-allintra', files('av1-1-b8-02-allintra.ivf'), '4f00f5a1a173a99c1bf0406dea809182'],
 ]

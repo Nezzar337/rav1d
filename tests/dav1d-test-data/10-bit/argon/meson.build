@@ -22,11 +22,11 @@
 # (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 # SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-tests += [
-	['test185_302', files('test185_302.obu'), 'c7e94ed7170edbb3a05f231bac699dbd'],
+tests_obu += [
+    ['test185_302', files('test185_302.obu'), 'c7e94ed7170edbb3a05f231bac699dbd'],
 ]
 
-test('test5606', dav1d, suite: 'testdata-10',
+test('test5606', dav1d, suite: ['testdata-10', 'testdata'],
     args: dav1d_test_args + ['-i', files('test5606.obu'),
            '--filmgrain',  '1',
            '--verify', '0888c66e9ad2f6ebc7f6d6fd8b464dd8'])
