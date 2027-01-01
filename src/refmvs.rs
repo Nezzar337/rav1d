@@ -12,7 +12,7 @@ use crate::disjoint_mut::{DisjointMut, DisjointMutArcSlice, DisjointMutGuard, Di
 use crate::env::{fix_int_mv_precision, get_gmv_2d, get_poc_diff};
 use crate::error::Rav1dResult;
 use crate::ffi_safe::FFISafe;
-use crate::include::common::intops::{apply_sign_bool, apply_sign, iclip};
+use crate::include::common::intops::{apply_sign, apply_sign_bool, iclip};
 use crate::include::dav1d::headers::{
     Rav1dFrameHeader, Rav1dSequenceHeader, Rav1dWarpedMotionType,
 };

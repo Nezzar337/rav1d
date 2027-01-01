@@ -27,7 +27,7 @@ use crate::error::{Rav1dError, Rav1dResult};
 use crate::extensions::OptionError as _;
 use crate::include::common::attributes::ctz;
 use crate::include::common::bitdepth::BPC;
-use crate::include::common::intops::{apply_sign_bool, apply_sign64, clip, clip_u8, iclip};
+use crate::include::common::intops::{apply_sign64, apply_sign_bool, clip, clip_u8, iclip};
 use crate::include::dav1d::headers::{
     Rav1dFilterMode, Rav1dFrameHeader, Rav1dFrameHeaderTiling, Rav1dPixelLayout,
     Rav1dRestorationType, Rav1dSequenceHeader, Rav1dTxfmMode, Rav1dWarpedMotionParams,
@@ -71,11 +71,10 @@ use crate::refmvs::{
 };
 use crate::relaxed_atomic::RelaxedAtomic;
 use crate::tables::{
-    DAV1D_PAL_IDX_LUT,
     CFL_ALLOWED_MASK, DAV1D_AL_PART_CTX, DAV1D_BLOCK_SIZES, DAV1D_COMP_INTER_PRED_MODES,
     DAV1D_FILTER_2D, DAV1D_FILTER_DIR, DAV1D_INTRA_MODE_CONTEXT, DAV1D_MAX_TXFM_SIZE_FOR_BS,
-    DAV1D_PARTITION_TYPE_COUNT, DAV1D_SGR_PARAMS, DAV1D_TXFM_DIMENSIONS, DAV1D_WEDGE_CTX_LUT,
-    DAV1D_YMODE_SIZE_CONTEXT, INTERINTRA_ALLOWED_MASK, WEDGE_ALLOWED_MASK,
+    DAV1D_PAL_IDX_LUT, DAV1D_PARTITION_TYPE_COUNT, DAV1D_SGR_PARAMS, DAV1D_TXFM_DIMENSIONS,
+    DAV1D_WEDGE_CTX_LUT, DAV1D_YMODE_SIZE_CONTEXT, INTERINTRA_ALLOWED_MASK, WEDGE_ALLOWED_MASK,
 };
 use crate::thread_task::{
     rav1d_task_create_tile_sbrow, rav1d_task_frame_init, FRAME_ERROR, TILE_ERROR,
@@ -619,17 +618,9 @@ fn read_pal_indices(
         let h = h4 * 4;
         let mut decode_px = |ctx: usize, order: u32| -> u8 {
             let color_idx = if use_adapt4 {
-                rav1d_msac_decode_symbol_adapt4(
-                    &mut ts_c.msac,
-                    &mut color_map_cdf[ctx],
-                    pal_sz - 1,
-                )
+                rav1d_msac_decode_symbol_adapt4(&mut ts_c.msac, &mut color_map_cdf[ctx], pal_sz - 1)
             } else {
-                rav1d_msac_decode_symbol_adapt8(
-                    &mut ts_c.msac,
-                    &mut color_map_cdf[ctx],
-                    pal_sz - 1,
-                )
+                rav1d_msac_decode_symbol_adapt8(&mut ts_c.msac, &mut color_map_cdf[ctx], pal_sz - 1)
             };
             ((order >> (3 * color_idx)) & 7) as u8
         };
