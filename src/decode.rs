@@ -27,7 +27,7 @@ use crate::error::{Rav1dError, Rav1dResult};
 use crate::extensions::OptionError as _;
 use crate::include::common::attributes::ctz;
 use crate::include::common::bitdepth::BPC;
-use crate::include::common::intops::{apply_sign64, clip, clip_u8, iclip};
+use crate::include::common::intops::{apply_sign_bool, apply_sign64, clip, clip_u8, iclip};
 use crate::include::dav1d::headers::{
     Rav1dFilterMode, Rav1dFrameHeader, Rav1dFrameHeaderTiling, Rav1dPixelLayout,
     Rav1dRestorationType, Rav1dSequenceHeader, Rav1dTxfmMode, Rav1dWarpedMotionParams,
@@ -159,11 +159,7 @@ fn read_mv_component_diff(
 
     let diff = ((up << 3 | (fp as u32) << 1 | hp) + 1) as c_int;
 
-    if sign {
-        -diff
-    } else {
-        diff
-    }
+    apply_sign_bool(diff, sign)
 }
 
 fn read_mv_residual(ts_c: &mut Rav1dTileStateContext, ref_mv: &mut Mv, mv_prec: i32) {
@@ -1548,9 +1544,8 @@ fn decode_b_first_pass(
                     (rav1d_msac_decode_bools(&mut ts_c.msac, n_bits) + 1 + (1 << n_bits)) as c_int;
             }
             if delta_q != 0 {
-                if rav1d_msac_decode_bool_equi(&mut ts_c.msac) {
-                    delta_q = -delta_q;
-                }
+                let sign = rav1d_msac_decode_bool_equi(&mut ts_c.msac);
+                delta_q = apply_sign_bool(delta_q, sign);
                 delta_q *= 1 << frame_hdr.delta.q.res_log2;
             }
             let last_qidx = clip(ts.last_qidx.get() as c_int + delta_q, 1, 255);
@@ -1588,9 +1583,8 @@ fn decode_b_first_pass(
                             + (1 << n_bits)) as c_int;
                     }
                     if delta_lf != 0 {
-                        if rav1d_msac_decode_bool_equi(&mut ts_c.msac) {
-                            delta_lf = -delta_lf;
-                        }
+                        let sign = rav1d_msac_decode_bool_equi(&mut ts_c.msac);
+                        delta_lf = apply_sign_bool(delta_lf, sign);
                         delta_lf *= 1 << frame_hdr.delta.lf.res_log2;
                     }
                     last_delta_lf[i] = clip(last_delta_lf[i] as c_int + delta_lf, -63, 63);
@@ -1716,11 +1710,7 @@ fn decode_b_first_pass(
                         15,
                     ) as i8
                         + 1;
-                    if sign_uv[i] == 1 {
-                        -cfl_alpha
-                    } else {
-                        cfl_alpha
-                    }
+                    apply_sign_bool(cfl_alpha as c_int, sign_uv[i] & 1 != 0) as i8
                 });
                 if debug_block_info!(f, t.b) {
                     println!(
