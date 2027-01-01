@@ -17,7 +17,7 @@ jobs:
             packages: "g++-arm-linux-gnueabihf libc6-dev-armhf-cross"
             # arm feature detection is unstable
             # should be the same as rust-toolchain.toml
-            toolchain: nightly-2025-05-01
+            toolchain: 1.100.1
           - target: "aarch64-unknown-linux-gnu"
             linker: "aarch64-linux-gnu-gcc"
             wrapper: "qemu-aarch64-static"
@@ -37,7 +37,7 @@ jobs:
             packages: "g++-riscv64-linux-gnu libc6-dev-riscv64-cross"
             # riscv64 feature detection is unstable
             # should be the same as rust-toolchain.toml
-            toolchain: nightly-2025-05-01
+            toolchain: 1.100.1
     runs-on: ubuntu-22.04
     name: test on ${{ matrix.target }}
     steps:
