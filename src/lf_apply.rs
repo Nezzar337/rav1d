@@ -166,8 +166,9 @@ pub(crate) fn rav1d_copy_lpf<BD: BitDepth>(
 
     // TODO Also check block level restore type to reduce copying.
     let restore_planes = f.lf.restore_planes;
+    let cdef_planes = if have_tt != 0 { f.lf.cdef_planes } else { 0 };
 
-    if seq_hdr.cdef != 0 || restore_planes.contains(LrRestorePlanes::Y) {
+    if (cdef_planes & 1) != 0 || restore_planes.contains(LrRestorePlanes::Y) {
         let h = f.cur.p.h;
         let w = f.bw << 2;
         let row_h = cmp::min((sby + 1) << 6 + seq_hdr.sb128, h - 1);
@@ -198,7 +199,7 @@ pub(crate) fn rav1d_copy_lpf<BD: BitDepth>(
                 bd,
             );
         }
-        if have_tt != 0 && resize != 0 {
+        if resize != 0 && (cdef_planes & 1) != 0 {
             let cdef_off_y = (sby * 4) as isize * src[0].pixel_stride::<BD>();
             let cdef_plane_y_sz = 4 * f.sbh as isize * src[0].pixel_stride::<BD>();
             let y_span = cdef_plane_y_sz - src[0].pixel_stride::<BD>();
@@ -229,7 +230,7 @@ pub(crate) fn rav1d_copy_lpf<BD: BitDepth>(
             );
         }
     }
-    if (seq_hdr.cdef != 0 || restore_planes.intersects(LrRestorePlanes::UV))
+    if ((cdef_planes & 2) != 0 || restore_planes.intersects(LrRestorePlanes::UV))
         && f.cur.p.layout != Rav1dPixelLayout::I400
     {
         let ss_ver = (f.sr_cur.p.p.layout == Rav1dPixelLayout::I420) as c_int;
@@ -240,7 +241,7 @@ pub(crate) fn rav1d_copy_lpf<BD: BitDepth>(
         let offset_uv = offset_y >> ss_ver;
         let y_stripe_0 = (sby << 6 - ss_ver + seq_hdr.sb128 as c_int) - offset_uv;
         let cdef_off_uv = sby as isize * 4 * src[1].pixel_stride::<BD>();
-        if seq_hdr.cdef != 0 || restore_planes.contains(LrRestorePlanes::U) {
+        if (cdef_planes & 2) != 0 || restore_planes.contains(LrRestorePlanes::U) {
             if restore_planes.contains(LrRestorePlanes::U) || resize == 0 {
                 backup_lpf::<BD>(
                     c,
@@ -267,7 +268,7 @@ pub(crate) fn rav1d_copy_lpf<BD: BitDepth>(
                     bd,
                 );
             }
-            if have_tt != 0 && resize != 0 {
+            if resize != 0 && (cdef_planes & 2) != 0 {
                 let cdef_plane_uv_sz = 4 * f.sbh as isize * src[1].pixel_stride::<BD>();
                 let uv_span = cdef_plane_uv_sz - src[1].pixel_stride::<BD>();
                 let cdef_line_start =
@@ -298,7 +299,7 @@ pub(crate) fn rav1d_copy_lpf<BD: BitDepth>(
                 );
             }
         }
-        if seq_hdr.cdef != 0 || restore_planes.contains(LrRestorePlanes::V) {
+        if (cdef_planes & 2) != 0 || restore_planes.contains(LrRestorePlanes::V) {
             if restore_planes.contains(LrRestorePlanes::V) || resize == 0 {
                 backup_lpf::<BD>(
                     c,
@@ -325,7 +326,7 @@ pub(crate) fn rav1d_copy_lpf<BD: BitDepth>(
                     bd,
                 );
             }
-            if have_tt != 0 && resize != 0 {
+            if resize != 0 && (cdef_planes & 2) != 0 {
                 let cdef_plane_uv_sz = 4 * f.sbh as isize * src[2].pixel_stride::<BD>();
                 let uv_span = cdef_plane_uv_sz - src[2].pixel_stride::<BD>();
                 let cdef_line_start =

@@ -550,8 +550,8 @@ impl Pal {
         self.data.resize(n * 8 * 3, Default::default());
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.data.is_empty()
+    pub fn len(&self) -> usize {
+        self.data.len() / (8 * 3)
     }
 
     pub fn index<'a: 'b, 'b, BD: BitDepth>(
@@ -679,6 +679,7 @@ pub struct Rav1dFrameContextLf {
 
     // in-loop filter per-frame state keeping
     pub start_of_tile_row: Vec<u8>,
+    pub cdef_planes: u8,
     pub restore_planes: LrRestorePlanes,
 }
 

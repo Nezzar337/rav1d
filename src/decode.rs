@@ -650,22 +650,67 @@ fn read_pal_indices(
     let stride = bw4 * 4;
     pal_tmp[0] = rav1d_msac_decode_uniform(&mut ts_c.msac, pal_sz as c_uint) as u8;
     let color_map_cdf = &mut ts_c.cdf.m.color_map[pli][pal_sz as usize - 2];
-    let ScratchPal {
-        pal_order: order,
-        pal_ctx: ctx,
-    } = scratch_pal;
-    for i in 1..4 * (w4 + h4) - 1 {
-        // top/left-to-bottom/right diagonals ("wave-front")
-        let first = cmp::min(i, w4 * 4 - 1);
-        let last = (i + 1).checked_sub(h4 * 4).unwrap_or(0);
-        order_palette(pal_tmp, stride, i, first, last, order, ctx);
-        for (m, j) in (last..=first).rev().enumerate() {
-            let color_idx = rav1d_msac_decode_symbol_adapt8(
-                &mut ts_c.msac,
-                &mut color_map_cdf[ctx[m] as usize],
-                pal_sz as u8 - 1,
-            ) as usize;
-            pal_tmp[(i - j) * stride + j] = order[m][color_idx];
+    if pal_sz == 2 {
+        // Binary palette: ctx 1 is unreachable (needs 3 distinct neighbours),
+        // and resolve always toggles the single priority value. Use a bool
+        // decode instead of a symbol decode.
+        for i in 1..4 * (w4 + h4) - 1 {
+            let first = cmp::min(i, w4 * 4 - 1);
+            let last = (i + 1).checked_sub(h4 * 4).unwrap_or(0);
+            let mut have_top = i > first;
+            let mut offset = first + (i - first) * stride;
+            for j in (last..=first).rev() {
+                let have_left = j > 0;
+                let (ctx, p0) = if !have_left {
+                    (0usize, pal_tmp[offset - stride])
+                } else if !have_top {
+                    (0usize, pal_tmp[offset - 1])
+                } else {
+                    let l = pal_tmp[offset - 1];
+                    let tp = pal_tmp[offset - stride];
+                    let tl = pal_tmp[offset - (stride + 1)];
+                    let same_t_l = (tp == l) as usize;
+                    let same_t_tl = (tp == tl) as usize;
+                    let ctx = 2 + same_t_l + (same_t_l & same_t_tl);
+                    let p0 = if same_t_l != 0 { tp } else { tl };
+                    (ctx, p0)
+                };
+                let bit = rav1d_msac_decode_bool_adapt(
+                    &mut ts_c.msac,
+                    color_map_cdf[ctx].first_chunk_mut::<2>().unwrap(),
+                ) as u8;
+                pal_tmp[offset] = bit ^ p0;
+                have_top = true;
+                offset = offset.wrapping_add(stride - 1);
+            }
+        }
+    } else {
+        let ScratchPal {
+            pal_order: order,
+            pal_ctx: ctx,
+        } = scratch_pal;
+        let use_adapt4 = pal_sz <= 4;
+        for i in 1..4 * (w4 + h4) - 1 {
+            // top/left-to-bottom/right diagonals ("wave-front")
+            let first = cmp::min(i, w4 * 4 - 1);
+            let last = (i + 1).checked_sub(h4 * 4).unwrap_or(0);
+            order_palette(pal_tmp, stride, i, first, last, order, ctx);
+            for (m, j) in (last..=first).rev().enumerate() {
+                let color_idx = if use_adapt4 {
+                    rav1d_msac_decode_symbol_adapt4(
+                        &mut ts_c.msac,
+                        &mut color_map_cdf[ctx[m] as usize],
+                        pal_sz - 1,
+                    ) as usize
+                } else {
+                    rav1d_msac_decode_symbol_adapt8(
+                        &mut ts_c.msac,
+                        &mut color_map_cdf[ctx[m] as usize],
+                        pal_sz - 1,
+                    ) as usize
+                };
+                pal_tmp[(i - j) * stride + j] = order[m][color_idx];
+            }
         }
     }
     // fill invisible edges and pack to 4-bit (2 pixels per byte)
@@ -4496,20 +4541,27 @@ pub(crate) fn rav1d_decode_frame_init(c: &Rav1dContext, fc: &Rav1dFrameContext) 
             .get_mut()
             .resize(cf_sz as usize * 128 * 128 / 2, 0);
 
-        if frame_hdr.allow_screen_content_tools {
-            // TODO: Fallible allocation
-            f.frame_thread
-                .pal
-                .resize(num_sb128 as usize * 16 * 16 << hbd);
-
-            let pal_idx_sz = num_sb128 * size_mul[1] as c_int;
-            // TODO: Fallible allocation
-            f.frame_thread
-                .pal_idx
-                .resize(pal_idx_sz as usize * 128 * 128 / 8, Default::default());
-        } else if !f.frame_thread.pal.is_empty() {
+        // Keep buffers if `allow_screen_content_tools` is the only thing that changed,
+        // as it is commonly toggled on a per-frame basis.
+        let pal_len = num_sb128 as usize * 16 * 16 << hbd;
+        if pal_len != f.frame_thread.pal.len() {
             let _ = mem::take(&mut f.frame_thread.pal);
+            if frame_hdr.allow_screen_content_tools {
+                // TODO: Fallible allocation
+                f.frame_thread.pal.resize(pal_len);
+            }
+        }
+
+        let pal_idx_sz = num_sb128 * size_mul[1] as c_int;
+        let pal_idx_len = pal_idx_sz as usize * 128 * 128 / 8;
+        if pal_idx_len != f.frame_thread.pal_idx.len() {
             let _ = mem::take(&mut f.frame_thread.pal_idx);
+            if frame_hdr.allow_screen_content_tools {
+                // TODO: Fallible allocation
+                f.frame_thread
+                    .pal_idx
+                    .resize(pal_idx_len, Default::default());
+            }
         }
     }
 
@@ -4631,6 +4683,19 @@ pub(crate) fn rav1d_decode_frame_init(c: &Rav1dContext, fc: &Rav1dFrameContext) 
     // TODO: Fallible allocation
     f.lf.lr_mask
         .resize_with(lr_mask_sz as usize, Default::default);
+    let mut cdef_planes = 0u8;
+    if c.inloop_filters
+        .contains(crate::include::dav1d::dav1d::Rav1dInloopFilterType::CDEF)
+    {
+        let n = 1usize << frame_hdr.cdef.n_bits;
+        for (&y, &uv) in frame_hdr.cdef.y_strength[..n]
+            .iter()
+            .zip(&frame_hdr.cdef.uv_strength[..n])
+        {
+            cdef_planes |= (y != 0) as u8 | (((uv != 0) as u8) << 1);
+        }
+    }
+    f.lf.cdef_planes = cdef_planes;
     f.lf.restore_planes = LrRestorePlanes::from_bits_truncate(
         frame_hdr
             .restoration

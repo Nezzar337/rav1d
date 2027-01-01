@@ -42,21 +42,25 @@ fn backup2lines<BD: BitDepth>(
     dst_off: [usize; 3],
     src: [Rav1dPictureDataComponentOffset; 3],
     layout: Rav1dPixelLayout,
+    flag: Backup2x8Flags,
 ) {
-    let y_stride = src[0].pixel_stride::<BD>();
-    let y_len = 2 * y_stride.unsigned_abs();
-    let y_strides = if y_stride < 0 { 1 } else { 0 };
-    let y_src = src[0] + (6 + y_strides) * y_stride;
-    let y_dst_offset = dst_off[0].wrapping_add_signed(y_strides * y_stride);
-    BD::pixel_copy(
-        &mut dst_buf.mut_slice_as((y_dst_offset.., ..y_len)),
-        &y_src.slice::<BD>(y_len),
-        y_len,
-    );
+    if flag.contains(Backup2x8Flags::Y) {
+        let y_stride = src[0].pixel_stride::<BD>();
+        let y_len = 2 * y_stride.unsigned_abs();
+        let y_strides = if y_stride < 0 { 1 } else { 0 };
+        let y_src = src[0] + (6 + y_strides) * y_stride;
+        let y_dst_offset = dst_off[0].wrapping_add_signed(y_strides * y_stride);
+        BD::pixel_copy(
+            &mut dst_buf.mut_slice_as((y_dst_offset.., ..y_len)),
+            &y_src.slice::<BD>(y_len),
+            y_len,
+        );
+    }
 
-    if layout == Rav1dPixelLayout::I400 {
+    if !flag.contains(Backup2x8Flags::UV) {
         return;
     }
+    debug_assert_ne!(layout, Rav1dPixelLayout::I400);
 
     for pl in 1..3 {
         let uv_stride = src[pl].pixel_stride::<BD>();
@@ -207,7 +211,17 @@ pub(crate) fn rav1d_cdef_brow<BD: BitDepth>(
                 f.lf.cdef_line[!tf as usize][2]
                     .wrapping_add_signed(have_tt as isize * sby as isize * 8 * uv_stride),
             ];
-            backup2lines::<BD>(&f.lf.cdef_line_buf, cdef_top_bak, ptrs, layout);
+            debug_assert_ne!(f.lf.cdef_planes, 0);
+            debug_assert_eq!(Backup2x8Flags::Y.bits(), 1);
+            debug_assert_eq!(Backup2x8Flags::UV.bits(), 2);
+            let frame_backup_flag = Backup2x8Flags::from_bits_truncate(f.lf.cdef_planes);
+            backup2lines::<BD>(
+                &f.lf.cdef_line_buf,
+                cdef_top_bak,
+                ptrs,
+                layout,
+                frame_backup_flag,
+            );
         }
 
         // Bounds check the rows that `backup2x8` reads from once per row of blocks.
@@ -225,7 +239,6 @@ pub(crate) fn rav1d_cdef_brow<BD: BitDepth>(
         edges.remove(CdefEdgeFlags::HAVE_LEFT);
         edges.insert(CdefEdgeFlags::HAVE_RIGHT);
         let mut prev_flag = Backup2x8Flags::empty();
-        let mut last_skip = true;
         let mut sbx = 0;
         loop {
             // Skip superblocks without CDEF in a tight loop,
@@ -243,7 +256,7 @@ pub(crate) fn rav1d_cdef_brow<BD: BitDepth>(
                 {
                     break Some((lflvl, cdef_idx));
                 }
-                last_skip = true;
+                prev_flag = Backup2x8Flags::empty();
                 sbx += 1;
             };
             let Some((lflvl, cdef_idx)) = found else {
@@ -291,7 +304,7 @@ pub(crate) fn rav1d_cdef_brow<BD: BitDepth>(
                     blocks &= blocks - 1;
                     if bx != next_bx {
                         // There were skipped blocks in between.
-                        last_skip = true;
+                        prev_flag = Backup2x8Flags::empty();
                         edges.insert(CdefEdgeFlags::HAVE_LEFT);
                     }
                     if bx + 2 >= bw {
@@ -307,11 +320,7 @@ pub(crate) fn rav1d_cdef_brow<BD: BitDepth>(
                             ptrs[1] + (x_off >> ss_hor) as usize,
                             ptrs[2] + (x_off >> ss_hor) as usize,
                         ];
-                        let do_left = if last_skip {
-                            flag
-                        } else {
-                            (prev_flag ^ flag) & flag
-                        };
+                        let do_left = (prev_flag ^ flag) & flag;
                         prev_flag = flag;
                         if !do_left.is_empty() && edges.contains(CdefEdgeFlags::HAVE_LEFT) {
                             // we didn't backup the prefilter data because it wasn't
@@ -522,13 +531,12 @@ pub(crate) fn rav1d_cdef_brow<BD: BitDepth>(
                             }
                         }
                         bit = !bit;
-                        last_skip = false;
                         next_bx = bx + 2;
                         edges.insert(CdefEdgeFlags::HAVE_LEFT);
                     }
                 }
                 if next_bx < bx_end {
-                    last_skip = true;
+                    prev_flag = Backup2x8Flags::empty();
                 }
             }
             edges.insert(CdefEdgeFlags::HAVE_LEFT);
