@@ -612,7 +612,12 @@ fn drain_picture(c: &Rav1dContext, state: &mut Rav1dState, out: &mut Rav1dPictur
             })?;
         if out_delayed.p.data.is_some() {
             let progress = out_delayed.progress.as_ref().unwrap()[1].load(Ordering::Relaxed);
-            if (out_delayed.visible || c.output_invisible_frames) && progress != FRAME_ERROR {
+            if progress == FRAME_ERROR {
+                state.error_props = out_delayed.p.m.clone();
+                let _ = mem::take(out_delayed);
+                return Err(Rav1dError::InvalidArgument);
+            }
+            if out_delayed.visible || c.output_invisible_frames {
                 state.out = out_delayed.clone();
                 state.event_flags |= out_delayed.flags.into();
             }
