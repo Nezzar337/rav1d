@@ -39,7 +39,7 @@ use crate::lr_apply::LrRestorePlanes;
 use crate::mc::Rav1dMCDSPContext;
 use crate::msac::{MsacContext, Rav1dMsacDSPContext};
 use crate::pal::Rav1dPalDSPContext;
-use crate::picture::{PictureFlags, Rav1dThreadPicture};
+use crate::picture::Rav1dThreadPicture;
 use crate::pool::MemPool;
 use crate::recon::{
     rav1d_backup_ipred_edge, rav1d_copy_pal_block_uv, rav1d_copy_pal_block_y, rav1d_filter_sbrow,
@@ -356,7 +356,11 @@ pub struct Rav1dState {
     pub(crate) operating_point_idc: c_uint,
     pub(crate) max_spatial_id: u8,
     pub(crate) drain: bool,
-    pub(crate) frame_flags: PictureFlags,
+    pub(crate) out_seq_hdr: Option<Arc<DRav1d<Rav1dSequenceHeader, Dav1dSequenceHeader>>>,
+    pub(crate) temporal_unit: u32,
+    pub(crate) tu_timestamp: i64,
+    pub(crate) tu_delimiter: bool,
+    pub(crate) tu_spatial_id: u8,
     pub(crate) event_flags: Rav1dEventFlags,
     pub(crate) cached_error_props: Rav1dDataProps,
     pub(crate) error_props: Rav1dDataProps,
