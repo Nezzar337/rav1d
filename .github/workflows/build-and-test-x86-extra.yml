@@ -38,7 +38,7 @@ jobs:
         id: toolchain
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: stable # x86_64 feature detection is stable
+          toolchain: 1.101.0 # x86_64 feature detection is stable
           target: ${{ matrix.target }}
           components: clippy
       - name: cache rust dependencies

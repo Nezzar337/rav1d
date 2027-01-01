@@ -15,7 +15,7 @@ jobs:
               id: toolchain
               uses: dtolnay/rust-toolchain@master
               with:
-                toolchain: 1.100.1 # specific version for consistent perf
+                toolchain: 1.101.0 # specific version for consistent perf
                 target: x86_64-unknown-linux-gnu
                 components: clippy
             - name: release build this PR

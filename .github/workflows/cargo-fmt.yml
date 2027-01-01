@@ -16,7 +16,7 @@ jobs:
       - name: install rust toolchain
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: stable
+          toolchain: 1.101.0
           components: rustfmt
       - name: cache rust dependencies
         uses: Swatinem/rust-cache@v2

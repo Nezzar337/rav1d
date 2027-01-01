@@ -1,5 +1,5 @@
 [toolchain]
-channel = "1.100.1"
+channel = "1.101.0"
 
 # Commented out targets to avoid downloading or caching all these during CI
 # runs. See discussion on rav1d PR #1174. Uncomment to cross-compile locally.
