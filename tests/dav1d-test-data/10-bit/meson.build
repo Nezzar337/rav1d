@@ -23,24 +23,24 @@
 # SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 tests = []
+tests_obu = []
 
 subdir('argon')
 subdir('data')
 subdir('features')
+subdir('film_grain')
 subdir('issues')
 subdir('quantizer')
 
 foreach test : tests
-    test(test[0], dav1d, suite: 'testdata-10',
+    test(test[0], dav1d, suite: ['testdata-10', 'testdata'],
          args: dav1d_test_args + ['-i', test[1], '--verify', test[2]])
-    if '@0@'.format(test[1][0]).endswith('.ivf')
+    if get_option('enable_seek_stress')
         test(test[0], seek_stress, suite: 'testdata_seek-stress', timeout: 60,
-             args: dav1d_test_args + ['-i', test[1], '--muxer', 'null'])
+            args: dav1d_test_args + ['-i', test[1], '--muxer', 'null'])
     endif
 endforeach
-
-# test with film grain applied against dav1d's md5
-test('av1-1-b10-23-film_grain-50', dav1d, suite: 'testdata-10',
-    args: dav1d_test_args + ['-i', files('film_grain/av1-1-b10-23-film_grain-50.ivf'),
-           '--filmgrain',  '1',
-           '--verify', 'be596f5921854b9a9a5be81c302a5327'])
+foreach test : tests_obu
+    test(test[0], dav1d, suite: ['testdata-10', 'testdata'],
+         args: dav1d_test_args + ['-i', test[1], '--verify', test[2]])
+endforeach

@@ -23,5 +23,5 @@
 # SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 tests += [
-	['lossless', files('lossless.ivf'), '67a6f63f35b863e9570b66f852ea79db'],
+    ['lossless', files('lossless.ivf'), '67a6f63f35b863e9570b66f852ea79db'],
 ]

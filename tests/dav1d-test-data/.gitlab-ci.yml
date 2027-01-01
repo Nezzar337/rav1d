@@ -1,5 +1,47 @@
 stages:
+    - style
     - test
+
+style-check:
+    image: registry.videolan.org/dav1d-debian-unstable:20240406142551
+    stage: style
+    tags:
+        - docker
+        - amd64
+    script:
+        - git grep -I -l -z "" -- . ':(exclude)*.obu' ':(exclude)*.ivf' ':(exclude)oss-fuzz/*' | while IFS= read -r -d '' i; do
+              if grep -n -P "\t|\r| $" "$i"; then
+                  echo "Trailing whitespace in $i";
+                  exit 1;
+              fi;
+              if [ -n "$(tail -c 1 "$i")" ]; then
+                  echo "No newline at end of $i";
+                  exit 1;
+              fi;
+              if rg '[\u00a0\u061c\u2000-\u200f\u2028-\u202f\u205f-\u206f]' "$i"; then
+                  echo "Invisible Unicode characters in $i";
+                  exit 1;
+              fi;
+          done
+        - git remote rm upstream 2> /dev/null || true
+        - git remote add upstream https://code.videolan.org/videolan/dav1d-test-data.git
+        - git fetch -q upstream master
+        - for i in $(git rev-list HEAD ^upstream/master); do
+              echo "Checking commit message of $i";
+              msg="$(git log --format=%B -n 1 $i)";
+              if [ -n "$(echo "$msg" | awk "NR==2")" ]; then
+                  echo "Malformed commit message in $i, second line must be empty";
+                  exit 1;
+              fi;
+              if echo "$msg" | head -1 | grep -q '\.$'; then
+                  echo "Malformed commit message in $i, trailing period in subject line";
+                  exit 1;
+              fi;
+              if echo "$msg" | grep -qiE '^[a-z-]+-by:.*(claude|anthropic|openai|chatgpt|copilot|gemini|codex)|generated (with|by) .*(claude|chatgpt|copilot|gemini|codex)'; then
+                  echo "Commit message of $i advertises an LLM, which the VideoLAN AI policy does not allow";
+                  exit 1;
+              fi;
+          done
 
 .test-common:
     stage: test
@@ -24,28 +66,28 @@ stages:
 
 test-debian:
     extends: .test-common
-    image: registry.videolan.org/dav1d-debian-unstable:20230213200113
+    image: registry.videolan.org/dav1d-debian-unstable:20240406142551
     tags:
         - docker
         - amd64
 
 test-debian-aarch64:
     extends: .test-common
-    image: registry.videolan.org/dav1d-debian-bullseye-aarch64:20230211050329
+    image: registry.videolan.org/dav1d-debian-bookworm-aarch64:20240401050239
     tags:
         - docker
         - aarch64
 
 test-debian-ppc64le:
     extends: .test-common
-    image: registry.videolan.org/dav1d-debian-unstable-ppc64le:20230211050439
+    image: registry.videolan.org/dav1d-debian-unstable-ppc64le:20240401050321
     tags:
         - docker
         - ppc64le
 
 test-debian-armv7-clang-5:
     extends: .test-common
-    image: registry.videolan.org/dav1d-debian-bullseye-armv7:20230211045904
+    image: registry.videolan.org/dav1d-debian-bookworm-armv7:20240401050040
     tags:
         - docker
         - armv7

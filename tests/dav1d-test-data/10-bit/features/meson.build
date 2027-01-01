@@ -23,5 +23,5 @@
 # SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 tests += [
-	['itut_t35', files('itut_t35.ivf'), '62463dae0e6544f52f9c9e06ea4c948f'],
+    ['itut_t35', files('itut_t35.ivf'), '62463dae0e6544f52f9c9e06ea4c948f'],
 ]

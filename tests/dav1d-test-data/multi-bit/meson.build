@@ -23,14 +23,19 @@
 # SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 tests = []
+tests_obu = []
 
 subdir('argon')
 
 foreach test : tests
-    test(test[0], dav1d, suite: 'testdata-multi',
+    test(test[0], dav1d, suite: ['testdata-multi', 'testdata'],
          args: dav1d_test_args + ['-i', test[1], '--verify', test[2]])
-    if '@0@'.format(test[1][0]).endswith('.ivf')
+    if get_option('enable_seek_stress')
         test(test[0], seek_stress, suite: 'testdata_seek-stress', timeout: 60,
-             args: dav1d_test_args + ['-i', test[1], '--muxer', 'null'])
+            args: dav1d_test_args + ['-i', test[1], '--muxer', 'null'])
     endif
+endforeach
+foreach test : tests_obu
+    test(test[0], dav1d, suite: ['testdata-multi', 'testdata'],
+         args: dav1d_test_args + ['-i', test[1], '--verify', test[2]])
 endforeach
