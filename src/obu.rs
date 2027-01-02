@@ -2519,23 +2519,23 @@ fn parse_obus(
                 state.frame_thread.next = (state.frame_thread.next + 1) % c.fc.len() as u32;
 
                 let fc = &c.fc[next as usize];
-                while !fc.task_thread.finished.load(Ordering::SeqCst) {
+                while !fc.task_thread.finished.load(Ordering::Acquire) {
                     fc.task_thread.cond.wait(&mut task_thread_lock);
                 }
                 let out_delayed = &mut state.frame_thread.out_delayed[next as usize];
-                if out_delayed.p.data.is_some() || fc.task_thread.error.load(Ordering::SeqCst) != 0
+                if out_delayed.p.data.is_some() || fc.task_thread.error.load(Ordering::Relaxed) != 0
                 {
-                    let first = c.task_thread.first.load(Ordering::SeqCst);
+                    let first = c.task_thread.first.load(Ordering::Relaxed);
                     if first as usize + 1 < c.fc.len() {
-                        c.task_thread.first.fetch_add(1, Ordering::SeqCst);
+                        c.task_thread.first.fetch_add(1, Ordering::Relaxed);
                     } else {
-                        c.task_thread.first.store(0, Ordering::SeqCst);
+                        c.task_thread.first.store(0, Ordering::Relaxed);
                     }
                     let _ = c.task_thread.reset_task_cur.compare_exchange(
                         first,
                         u32::MAX,
-                        Ordering::SeqCst,
-                        Ordering::SeqCst,
+                        Ordering::Relaxed,
+                        Ordering::Relaxed,
                     );
                     if c.task_thread.cur.get() != 0
                         && (c.task_thread.cur.get() as usize) < c.fc.len()

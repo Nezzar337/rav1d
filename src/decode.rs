@@ -4206,7 +4206,7 @@ pub(crate) fn rav1d_decode_tile_sbrow(
         t.a = (off_2pass + col_sb128_start + tile_row * f.sb128w) as usize;
         for bx in (ts.tiling.col_start..ts.tiling.col_end).step_by(sb_step as usize) {
             t.b.x = bx;
-            if c.flush.load(Ordering::Acquire) {
+            if c.flush.load(Ordering::Relaxed) {
                 return Err(());
             }
             decode_sb(
@@ -4245,7 +4245,7 @@ pub(crate) fn rav1d_decode_tile_sbrow(
     t.lf_mask = Some((sb128y * f.sb128w + col_sb128_start) as usize);
     for bx in (ts.tiling.col_start..ts.tiling.col_end).step_by(sb_step as usize) {
         t.b.x = bx;
-        if c.flush.load(Ordering::Acquire) {
+        if c.flush.load(Ordering::Relaxed) {
             return Err(());
         }
         let cdef_idx = &f.lf.mask[t.lf_mask.unwrap()].cdef_idx;
@@ -4954,11 +4954,11 @@ pub(crate) fn rav1d_decode_frame_exit(
     if retval.is_ok() && c.fc.len() > 1 && c.strict_std_compliance {
         if f.refp.iter().any(|rf| {
             rf.p.frame_hdr.is_some()
-                && rf.progress.as_ref().unwrap()[1].load(Ordering::SeqCst) == FRAME_ERROR
+                && rf.progress.as_ref().unwrap()[1].load(Ordering::Relaxed) == FRAME_ERROR
         }) {
             retval = Err(Rav1dError::InvalidArgument);
-            task_thread.error.store(1, Ordering::SeqCst);
-            f.sr_cur.progress.as_mut().unwrap()[1].store(FRAME_ERROR, Ordering::SeqCst);
+            task_thread.error.store(1, Ordering::Relaxed);
+            f.sr_cur.progress.as_mut().unwrap()[1].store(FRAME_ERROR, Ordering::Relaxed);
         }
     }
 
@@ -4972,7 +4972,7 @@ pub(crate) fn rav1d_decode_frame_exit(
             if let Some(progress) = f.out_cdf.progress() {
                 progress.store(
                     if retval.is_ok() { 1 } else { TILE_ERROR as u32 },
-                    Ordering::SeqCst,
+                    Ordering::Release,
                 );
             }
             let _ = mem::take(&mut f.out_cdf);
@@ -4985,7 +4985,7 @@ pub(crate) fn rav1d_decode_frame_exit(
     let _ = mem::take(&mut f.seq_hdr);
     let _ = mem::take(&mut f.frame_hdr);
     f.tiles.clear();
-    task_thread.finished.store(true, Ordering::SeqCst);
+    task_thread.finished.store(true, Ordering::Release);
     *task_thread.retval.try_lock().unwrap() = retval.err();
     retval
 }
@@ -5009,8 +5009,8 @@ pub(crate) fn rav1d_decode_frame(c: &Rav1dContext, fc: &Rav1dFrameContext) -> Ra
                 let mut task_thread_lock = (*fc.task_thread.ttd).lock.lock();
                 (*fc.task_thread.ttd).cond.notify_one();
                 if res.is_ok() {
-                    while fc.task_thread.done[0].load(Ordering::SeqCst) == 0
-                        || fc.task_thread.task_counter.load(Ordering::SeqCst) > 0
+                    while fc.task_thread.done[0].load(Ordering::Relaxed) == 0
+                        || fc.task_thread.task_counter.load(Ordering::Relaxed) > 0
                     {
                         fc.task_thread.cond.wait(&mut task_thread_lock);
                     }
@@ -5078,22 +5078,22 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
         state.frame_thread.next = (state.frame_thread.next + 1) % c.fc.len() as u32;
 
         let fc = &c.fc[next as usize];
-        while !fc.task_thread.finished.load(Ordering::SeqCst) {
+        while !fc.task_thread.finished.load(Ordering::Acquire) {
             fc.task_thread.cond.wait(&mut task_thread_lock);
         }
         let out_delayed = &mut state.frame_thread.out_delayed[next as usize];
-        if out_delayed.p.data.is_some() || fc.task_thread.error.load(Ordering::SeqCst) != 0 {
-            let first = c.task_thread.first.load(Ordering::SeqCst);
+        if out_delayed.p.data.is_some() || fc.task_thread.error.load(Ordering::Relaxed) != 0 {
+            let first = c.task_thread.first.load(Ordering::Relaxed);
             if first as usize + 1 < c.fc.len() {
-                c.task_thread.first.fetch_add(1, Ordering::SeqCst);
+                c.task_thread.first.fetch_add(1, Ordering::Relaxed);
             } else {
-                c.task_thread.first.store(0, Ordering::SeqCst);
+                c.task_thread.first.store(0, Ordering::Relaxed);
             }
             let _ = c.task_thread.reset_task_cur.compare_exchange(
                 first,
                 u32::MAX,
-                Ordering::SeqCst,
-                Ordering::SeqCst,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
             );
             // `cur` is not actually mutated from multiple threads concurrently
             let cur = c.task_thread.cur.get();
@@ -5146,7 +5146,7 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
         let _ = mem::take(&mut f.frame_hdr);
 
         f.tiles.clear();
-        fc.task_thread.finished.store(true, Ordering::SeqCst);
+        fc.task_thread.finished.store(true, Ordering::Release);
     }
 
     let bpc = 8 + 2 * seq_hdr.hbd;
@@ -5241,7 +5241,7 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
     mem::swap(&mut f.tiles, &mut state.tiles);
     fc.task_thread
         .finished
-        .store(f.tiles.is_empty(), Ordering::SeqCst);
+        .store(f.tiles.is_empty(), Ordering::Release);
 
     // allocate frame
 
@@ -5320,7 +5320,7 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
     let rows = frame_hdr.tiling.rows;
     fc.task_thread.task_counter.store(
         cols as c_int * rows as c_int + f.sbh << uses_2pass,
-        Ordering::SeqCst,
+        Ordering::Relaxed,
     );
 
     // ref_mvs
