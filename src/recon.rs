@@ -714,7 +714,7 @@ fn decode_coefs<BD: BitDepth>(
     let eob = if eob_bin > 1 {
         let eob_bin = eob_bin - 2;
         let eob_hi_bit_cdf =
-            &mut ts_c.cdf.coef.eob_hi_bit[t_dim.ctx as usize][chroma][eob_bin as usize];
+            &mut ts_c.cdf.coef.eob_hi_bit[t_dim.ctx as usize * 2 + chroma][eob_bin as usize];
         let eob_hi_bit = rav1d_msac_decode_bool_adapt(&mut ts_c.msac, eob_hi_bit_cdf) as u32;
         if dbg {
             println!(
@@ -786,10 +786,11 @@ fn decode_coefs<BD: BitDepth>(
     ) -> (u16, u32) {
         let tx_class = const { TxClass::from_repr(TX_CLASS) }.unwrap();
 
-        let eob_cdf = &mut ts_c.cdf.coef.eob_base_tok[t_dim.ctx as usize][chroma];
+        let tx_ctx = t_dim.ctx as usize * 2 + chroma;
+        let eob_cdf = &mut ts_c.cdf.coef.eob_base_tok[tx_ctx];
         let hi_cdf = &mut ts_c.cdf.coef.br_tok[cmp::min(t_dim.ctx, 3) as usize][chroma];
 
-        let lo_cdf = &mut ts_c.cdf.coef.base_tok[t_dim.ctx as usize][chroma];
+        let lo_cdf = &mut ts_c.cdf.coef.base_tok[tx_ctx];
         let levels = scratch.inter_intra_mut().levels_pal.levels_mut();
 
         let slw = cmp::min(t_dim.lw, TxfmSize::S32x32 as u8);
@@ -1125,7 +1126,7 @@ fn decode_coefs<BD: BitDepth>(
             ),
         };
     } else {
-        let eob_cdf = &mut ts_c.cdf.coef.eob_base_tok[t_dim.ctx as usize][chroma];
+        let eob_cdf = &mut ts_c.cdf.coef.eob_base_tok[t_dim.ctx as usize * 2 + chroma];
         let hi_cdf = &mut ts_c.cdf.coef.br_tok[cmp::min(t_dim.ctx, 3) as usize][chroma];
 
         // dc-only
