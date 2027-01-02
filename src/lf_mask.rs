@@ -521,9 +521,7 @@ fn set_level_row(level_cache: &DisjointMut<AlignedVec2<u8>>, start: usize, n: us
     }
     let len = n.checked_mul(2).unwrap();
     let mut row = level_cache.index_mut((start.., ..len));
-    for chunk in row.chunks_exact_mut(2) {
-        chunk.copy_from_slice(&lvl);
-    }
+    row.as_chunks_mut::<2>().0.fill(lvl);
 }
 
 // not inline in C, and inlining in Rust doesn't seem to improve performance

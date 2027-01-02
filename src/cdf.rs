@@ -4534,7 +4534,7 @@ pub fn rav1d_cdf_thread_alloc(
     let reusable = pool.iter().find(|cdf| Arc::strong_count(cdf) == 1);
     if let Some(cdf) = reusable {
         if let Some(progress) = &cdf.progress {
-            progress.store(0, Ordering::SeqCst);
+            progress.store(0, Ordering::Release);
         }
         return Ok(CdfThreadContext::Cdf(cdf.clone()));
     }

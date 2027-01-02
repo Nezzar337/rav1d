@@ -594,26 +594,26 @@ fn output_picture_ready(c: &Rav1dContext, state: &mut Rav1dState, drain: bool) -
 fn drain_picture(c: &Rav1dContext, state: &mut Rav1dState, out: &mut Rav1dPicture) -> Rav1dResult {
     for _ in 0..c.fc.len() {
         let mut task_thread_lock = c.task_thread.lock.lock();
-        let first = c.task_thread.first.load(Ordering::SeqCst);
+        let first = c.task_thread.first.load(Ordering::Relaxed);
         let fc = &c.fc[first as usize];
-        while !fc.task_thread.finished.load(Ordering::SeqCst) {
+        while !fc.task_thread.finished.load(Ordering::Acquire) {
             fc.task_thread.cond.wait(&mut task_thread_lock);
         }
         let out_delayed = &mut state.frame_thread.out_delayed[first as usize];
-        if out_delayed.p.data.is_none() && fc.task_thread.error.load(Ordering::SeqCst) == 0 {
+        if out_delayed.p.data.is_none() && fc.task_thread.error.load(Ordering::Relaxed) == 0 {
             break;
         }
-        fc.task_thread.error.store(0, Ordering::SeqCst);
+        fc.task_thread.error.store(0, Ordering::Relaxed);
         if first as usize + 1 < c.fc.len() {
-            c.task_thread.first.fetch_add(1, Ordering::SeqCst);
+            c.task_thread.first.fetch_add(1, Ordering::Relaxed);
         } else {
-            c.task_thread.first.store(0, Ordering::SeqCst);
+            c.task_thread.first.store(0, Ordering::Relaxed);
         }
         let _ = c.task_thread.reset_task_cur.compare_exchange(
             first,
             u32::MAX,
-            Ordering::SeqCst,
-            Ordering::SeqCst,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
         );
         let cur = c.task_thread.cur.get();
         if cur != 0 && (cur as usize) < c.fc.len() {
@@ -862,7 +862,7 @@ pub(crate) fn rav1d_flush(c: &Rav1dContext) {
     if c.fc.len() == 1 && c.tc.len() == 1 {
         return;
     }
-    c.flush.store(true, Ordering::SeqCst);
+    c.flush.store(true, Ordering::Relaxed);
     if c.tc.len() > 1 {
         let mut task_thread_lock = c.task_thread.lock.lock();
         for tc in c.tc.iter() {
@@ -873,12 +873,12 @@ pub(crate) fn rav1d_flush(c: &Rav1dContext) {
         for fc in c.fc.iter() {
             fc.task_thread.tasks.clear();
         }
-        c.task_thread.first.store(0, Ordering::SeqCst);
+        c.task_thread.first.store(0, Ordering::Relaxed);
         c.task_thread.cur.set(c.fc.len() as u32);
         c.task_thread
             .reset_task_cur
-            .store(u32::MAX, Ordering::SeqCst);
-        c.task_thread.cond_signaled.store(0, Ordering::SeqCst);
+            .store(u32::MAX, Ordering::Relaxed);
+        c.task_thread.cond_signaled.store(0, Ordering::Relaxed);
     }
     if c.fc.len() > 1 {
         for fc in wrapping_iter(c.fc.iter(), state.frame_thread.next as usize) {
@@ -892,7 +892,7 @@ pub(crate) fn rav1d_flush(c: &Rav1dContext) {
         }
         state.frame_thread.next = 0;
     }
-    c.flush.store(false, Ordering::SeqCst);
+    c.flush.store(false, Ordering::Relaxed);
 }
 
 /// # Safety
