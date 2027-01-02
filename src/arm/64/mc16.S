@@ -32,8 +32,8 @@
 #define PREP_BIAS 8192
 
 .macro avg d0, d1, t0, t1, t2, t3
-        ld1             {\t0\().8h,\t1\().8h},  [x2],  32
-        ld1             {\t2\().8h,\t3\().8h},  [x3],  32
+        ld1             {\t0\().8h,\t1\().8h},  [x2],  #32
+        ld1             {\t2\().8h,\t3\().8h},  [x3],  #32
         sqadd           \t0\().8h,  \t0\().8h,  \t2\().8h
         sqadd           \t1\().8h,  \t1\().8h,  \t3\().8h
         smax            \t0\().8h,  \t0\().8h,  v28.8h // -2*PREP_BIAS - 1 << intermediate_bits
@@ -45,8 +45,8 @@
 .endm
 
 .macro w_avg d0, d1, t0, t1, t2, t3
-        ld1             {\t0\().8h,\t1\().8h},  [x2],  32
-        ld1             {\t2\().8h,\t3\().8h},  [x3],  32
+        ld1             {\t0\().8h,\t1\().8h},  [x2],  #32
+        ld1             {\t2\().8h,\t3\().8h},  [x3],  #32
         // This difference requires a 17 bit range, and all bits are
         // significant for the following multiplication.
         ssubl           \d0\().4s,  \t2\().4h,  \t0\().4h
@@ -78,10 +78,10 @@
 .endm
 
 .macro mask d0, d1, t0, t1, t2, t3
-        ld1             {v27.16b}, [x6],  16
-        ld1             {\t0\().8h,\t1\().8h},  [x2],  32
+        ld1             {v27.16b}, [x6],  #16
+        ld1             {\t0\().8h,\t1\().8h},  [x2],  #32
         neg             v27.16b, v27.16b
-        ld1             {\t2\().8h,\t3\().8h},  [x3],  32
+        ld1             {\t2\().8h,\t3\().8h},  [x3],  #32
         sxtl            v26.8h,  v27.8b
         sxtl2           v27.8h,  v27.16b
         sxtl            v24.4s,  v26.4h
@@ -3954,33 +3954,31 @@ function emu_edge_16bpc_neon, export=1
 .if \need_left
         ld1r            {v0.8h}, [x8]
         mov             x12, x6                // out = dst
-        mov             x3,  x4
-        mov             v1.16b,  v0.16b
+        add             x3,  x6,  x4, lsl #1
 1:
-        subs            x3,  x3,  #16
-        st1             {v0.8h, v1.8h}, [x12], #32
-        b.gt            1b
+        stp             q0,  q0,  [x12], #32
+        cmp             x12, x3
+        b.lt            1b
 .endif
         mov             x13, x8
         add             x12, x6,  x4, lsl #1   // out = dst + left_ext
-        mov             x3,  x2
+        add             x3,  x13, x2, lsl #1
 1:
-        ld1             {v0.8h, v1.8h, v2.8h, v3.8h}, [x13], #64
-        subs            x3,  x3,  #32
-        st1             {v0.8h, v1.8h, v2.8h, v3.8h}, [x12], #64
-        b.gt            1b
+        ldp             q0,  q1,  [x13], #32
+        stp             q0,  q1,  [x12], #32
+        cmp             x13, x3
+        b.lt            1b
 .if \need_right
         add             x3,  x8,  x2, lsl #1   // in + center_w
         sub             x3,  x3,  #2           // in + center_w - 1
         add             x12, x6,  x4, lsl #1   // dst + left_ext
         ld1r            {v0.8h}, [x3]
         add             x12, x12, x2, lsl #1   // out = dst + left_ext + center_w
-        mov             x3,  x11
-        mov             v1.16b,  v0.16b
+        add             x3,  x12, x11, lsl #1
 1:
-        subs            x3,  x3,  #16
-        st1             {v0.8h, v1.8h}, [x12], #32
-        b.gt            1b
+        stp             q0,  q0,  [x12], #32
+        cmp             x12, x3
+        b.lt            1b
 .endif
 
         subs            x1,  x1,  #1           // center_h--
@@ -4020,11 +4018,11 @@ function emu_edge_16bpc_neon, export=1
         mov             x4,  x0
 1:
         ld1             {v0.8h, v1.8h, v2.8h, v3.8h}, [x8], #64
-        mov             x3,  x10
+        madd            x3,  x7,  x10, x6
 2:
-        subs            x3,  x3,  #1
         st1             {v0.8h, v1.8h, v2.8h, v3.8h}, [x6], x7
-        b.gt            2b
+        cmp             x6,  x3
+        b.lt            2b
         msub            x6,  x7,  x10,  x6     // dst -= bottom_ext * stride
         subs            x4,  x4,  #32          // bw -= 32
         add             x6,  x6,  #64          // dst += 32
@@ -4036,11 +4034,11 @@ function emu_edge_16bpc_neon, export=1
         msub            x6,  x7,  x5,  x14     // dst = stored_dst - top_ext * stride
 1:
         ld1             {v0.8h, v1.8h, v2.8h, v3.8h}, [x14], #64
-        mov             x3,  x5
+        madd            x3,  x7,  x5,  x6
 2:
-        subs            x3,  x3,  #1
         st1             {v0.8h, v1.8h, v2.8h, v3.8h}, [x6], x7
-        b.gt            2b
+        cmp             x6,  x3
+        b.lt            2b
         msub            x6,  x7,  x5,  x6      // dst -= top_ext * stride
         subs            x0,  x0,  #32          // bw -= 32
         add             x6,  x6,  #64          // dst += 32
