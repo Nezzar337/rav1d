@@ -526,8 +526,11 @@ pub(crate) fn rav1d_task_delayed_fg(c: &Rav1dContext, out: &mut Rav1dPicture, in
     }
     let mut task_thread_lock = ttd.lock.lock();
     ttd.delayed_fg_exec.set(1);
+    ttd.delayed_fg_finished.set(0);
     ttd.cond.notify_one();
-    ttd.delayed_fg_cond.wait(&mut task_thread_lock);
+    while ttd.delayed_fg_finished.get() == 0 {
+        ttd.delayed_fg_cond.wait(&mut task_thread_lock);
+    }
     drop(task_thread_lock);
     ttd.delayed_fg_progress[0].store(0, Ordering::SeqCst);
     ttd.delayed_fg_progress[1].store(0, Ordering::SeqCst);
@@ -790,6 +793,7 @@ fn delayed_fg_task<'l, 'ttd: 'l>(
     done = ttd.delayed_fg_progress[1].fetch_add(1, Ordering::SeqCst) + 1;
     progmax = ttd.delayed_fg_progress[0].load(Ordering::SeqCst);
     if !(done < progmax) {
+        ttd.delayed_fg_finished.set(1);
         ttd.delayed_fg_cond.notify_one();
     }
 }
@@ -876,9 +880,13 @@ pub fn rav1d_worker_task(task_thread: Arc<Rav1dTaskContextTaskThread>) {
             // run decoding tasks last
             while (ttd.cur.get() as usize) < c.fc.len() {
                 let first = ttd.first.load(Ordering::SeqCst);
-                let fc = &c.fc[(first + ttd.cur.get()) as usize % c.fc.len()];
+                let cur = ttd.cur.get();
+                let fc = &c.fc[(first + cur) as usize % c.fc.len()];
                 let tasks = &fc.task_thread.tasks;
-                tasks.merge_pending_frame(c);
+                // merging can move cur back to an earlier frame
+                if tasks.merge_pending_frame(c) && ttd.cur.get() != cur {
+                    continue;
+                }
                 let mut prev_t = tasks.cur_prev.get();
                 // Take the read lock once for the whole list walk
                 // instead of once per task.

@@ -268,6 +268,7 @@ pub(crate) struct TaskThreadData {
     pub reset_task_cur: AtomicU32,
     pub cond_signaled: AtomicI32,
     pub delayed_fg_exec: RelaxedAtomic<i32>,
+    pub delayed_fg_finished: RelaxedAtomic<i32>,
     pub delayed_fg_cond: Condvar,
     pub delayed_fg_progress: [AtomicI32; 2], /* [0]=started, [1]=completed */
     pub delayed_fg: RwLock<TaskThreadDataDelayedFg>,
@@ -832,7 +833,7 @@ pub struct Rav1dTileStateTiling {
 }
 
 #[derive(Default)]
-#[repr(C)]
+#[repr(C, align(64))]
 pub struct Rav1dTileStateFrameThread {
     /// Offset into [`Rav1dFrameContextFrameThread::pal_idx`].
     pub pal_idx: RelaxedAtomic<u32>,
@@ -853,7 +854,7 @@ pub struct Rav1dTileStateContext {
 }
 
 #[derive(Default)]
-#[repr(C, align(32))]
+#[repr(C, align(64))]
 pub struct Rav1dTileState {
     pub context: Mutex<Rav1dTileStateContext>,
 
