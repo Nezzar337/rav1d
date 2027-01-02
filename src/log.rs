@@ -1,7 +1,6 @@
 use std::ffi::{c_char, c_uint, c_void};
 use std::fmt;
 use std::fmt::Write as _;
-use std::io::{stderr, stdout, Write as _};
 use std::ptr::fn_addr_eq;
 
 use crate::send_sync_non_null::SendSyncNonNull;
@@ -109,8 +108,8 @@ impl Rav1dLog for Rav1dLogger {
             // even though we don't need it to.
             // [`Dav1dLogger`] is trivial to [`Clone`], though, so we can just do that.
             Self::Dav1d(dav1d) => dav1d.clone().write_fmt(args).unwrap(),
-            Self::Stdout => stdout().write_fmt(args).unwrap(),
-            Self::Stderr => stderr().write_fmt(args).unwrap(),
+            Self::Stdout => print!("{args}"),
+            Self::Stderr => eprint!("{args}"),
         }
     }
 }
