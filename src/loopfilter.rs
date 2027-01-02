@@ -31,7 +31,7 @@ wrap_fn_ptr!(pub unsafe extern "C" fn loopfilter_sb(
     dst_ptr: *mut DynPixel,
     stride: ptrdiff_t,
     mask: &[u32; 3],
-    lvl_ptr: *const [u8; 4],
+    lvl_ptr: *const [u8; 2],
     b4_stride: ptrdiff_t,
     lut: &Align16<Av1FilterLUT>,
     w: c_int,
@@ -47,6 +47,7 @@ impl loopfilter_sb::Fn {
         dst: Rav1dPictureDataComponentOffset,
         mask: &[u32; 3],
         lvl: WithOffset<&DisjointMut<AlignedVec2<u8>>>,
+        b4_stride: ptrdiff_t,
         w: usize,
     ) {
         let dst_ptr = dst.as_mut_ptr::<BD>().cast();
@@ -54,8 +55,7 @@ impl loopfilter_sb::Fn {
         assert!(lvl.offset <= lvl.data.len());
         // SAFETY: `lvl.offset` is in bounds, just checked above.
         let lvl_ptr = unsafe { lvl.data.as_mut_ptr().add(lvl.offset) };
-        let lvl_ptr = lvl_ptr.cast::<[u8; 4]>();
-        let b4_stride = f.b4_stride;
+        let lvl_ptr = lvl_ptr.cast::<[u8; 2]>();
         let lut = &f.lf.lim_lut;
         let w = w as c_int;
         let bd = f.bitdepth_max;
@@ -141,7 +141,7 @@ impl loopfilter_sb::Fn {
                 // SAFETY: `lvl.offset` is `i * lvl_step` after the initial `lvl.offset`
                 // for an `i < n`, which is `<= lvl_len` (see the bounds check above),
                 // so this is in bounds of (or one past the end of) the bytes `lvl_base` points to.
-                let lvl_ptr = unsafe { lvl_base.add(lvl.offset) }.cast::<[u8; 4]>();
+                let lvl_ptr = unsafe { lvl_base.add(lvl.offset) }.cast::<[u8; 2]>();
                 let dst_ffi = dst.as_ffi_safe();
                 let lvl_ffi = lvl.as_ffi_safe();
                 // SAFETY: Fallback `fn loop_filter_sb128_rust` is safe; asm is supposed to do the same.
@@ -415,7 +415,7 @@ fn loop_filter_sb128_rust<BD: BitDepth, const HV: usize, const YUV: usize>(
             let l = if l != 0 {
                 l
             } else {
-                let lvl = lvl - 4 * b4_strideb;
+                let lvl = lvl - 2 * b4_strideb;
                 *lvl.data.index(lvl.offset)
             };
             if l == 0 {
@@ -442,7 +442,7 @@ fn loop_filter_sb128_rust<BD: BitDepth, const HV: usize, const YUV: usize>(
         }
         xy <<= 1;
         dst += 4 * stridea;
-        lvl += 4 * b4_stridea;
+        lvl += 2 * b4_stridea;
     }
 }
 
@@ -454,7 +454,7 @@ unsafe extern "C" fn loop_filter_sb128_c_erased<BD: BitDepth, const HV: usize, c
     _dst_ptr: *mut DynPixel,
     _stride: ptrdiff_t,
     vmask: &[u32; 3],
-    _lvl_ptr: *const [u8; 4],
+    _lvl_ptr: *const [u8; 2],
     b4_stride: isize,
     lut: &Align16<Av1FilterLUT>,
     wh: c_int,
