@@ -396,8 +396,8 @@ fn filter_plane_cols_y<BD: BitDepth>(
         4,
         mask,
         hmask,
-        lvl + 4 * first,
-        4,
+        lvl + 2 * first,
+        2,
         len,
     );
 }
@@ -419,7 +419,7 @@ fn filter_plane_rows_y<BD: BitDepth>(
     //                                 block2
     let lf_sb = &f.dsp.lf.loop_filter_sb;
     let y_step = 4 * y_dst.pixel_stride::<BD>();
-    let lvl_step = 4 * b4_stride;
+    let lvl_step = 2 * b4_stride;
     let mask = &mask[starty4..endy4];
     let lf_sb = lf_sb.y.v;
     // Don't filter the top edge of the frame.
@@ -445,6 +445,7 @@ fn filter_plane_cols_uv<BD: BitDepth>(
     f: &Rav1dFrameData,
     have_left: bool,
     lvl: WithOffset<&DisjointMut<AlignedVec2<u8>>>,
+    b4_stride: usize,
     mask: &[[[RelaxedAtomic<u16>; 2]; 2]; 32],
     u_dst: Rav1dPictureDataComponentOffset,
     v_dst: Rav1dPictureDataComponentOffset,
@@ -476,11 +477,11 @@ fn filter_plane_cols_uv<BD: BitDepth>(
             mask.each_ref().map(|[_, b]| b.get() as u32)
         };
         let hmask = [hmask[0], hmask[1], 0];
-        let lvl = |y| lvl + (4 * x + y);
+        let lvl = |y| lvl + (2 * x + y);
         // With an empty mask, there are no edges to filter, so the calls wouldn't do anything.
         if hmask[0] | hmask[1] != 0 {
-            lf_sb.call::<BD>(f, u_dst(x), &hmask, lvl(2), len);
-            lf_sb.call::<BD>(f, v_dst(x), &hmask, lvl(3), len);
+            lf_sb.call::<BD>(f, u_dst(x), &hmask, lvl(0), b4_stride as _, len);
+            lf_sb.call::<BD>(f, v_dst(x), &hmask, lvl(1), b4_stride as _, len);
         }
     }
 }
@@ -505,7 +506,7 @@ fn filter_plane_rows_uv<BD: BitDepth>(
     let lf_sb = &f.dsp.lf.loop_filter_sb;
     let len = endy4 - starty4;
     let uv_step = 4 * u_dst.pixel_stride::<BD>();
-    let lvl_step = 4 * b4_stride;
+    let lvl_step = 2 * b4_stride;
     (u_dst + (len - 1) as isize * uv_step).as_ptr::<BD>(); // Bounds check
     (v_dst + (len - 1) as isize * uv_step).as_ptr::<BD>(); // Bounds check
     let mask = &mask[starty4..endy4];
@@ -514,7 +515,7 @@ fn filter_plane_rows_uv<BD: BitDepth>(
     let first = (!have_top && starty4 == 0) as usize;
     let mut u_dst = u_dst + first as isize * uv_step;
     let mut v_dst = v_dst + first as isize * uv_step;
-    let mut lvl = lvl + (first * lvl_step + 2);
+    let mut lvl = lvl + first * lvl_step;
     for mask in &mask[first..] {
         let vmask = mask
             .each_ref()
@@ -522,8 +523,8 @@ fn filter_plane_rows_uv<BD: BitDepth>(
         let vmask = [vmask[0], vmask[1], 0];
         // With an empty mask, there are no edges to filter, so the calls wouldn't do anything.
         if vmask[0] | vmask[1] != 0 {
-            lf_sb.call::<BD>(f, u_dst, &vmask, lvl, w);
-            lf_sb.call::<BD>(f, v_dst, &vmask, lvl + 1usize, w);
+            lf_sb.call::<BD>(f, u_dst, &vmask, lvl, b4_stride as _, w);
+            lf_sb.call::<BD>(f, v_dst, &vmask, lvl + 1usize, b4_stride as _, w);
         }
         u_dst += uv_step;
         v_dst += uv_step;
@@ -641,15 +642,15 @@ pub(crate) fn rav1d_loopfilter_sbrow_cols<BD: BitDepth>(
     }
     let lflvl = &f.lf.mask[lflvl_offset..];
     let lvl = WithOffset {
-        data: &f.lf.level,
-        offset: 4 * f.b4_stride as usize * (sby * sbsz) as usize,
+        data: &f.lf.level[0],
+        offset: 2 * f.b4_stride as usize * (sby * sbsz) as usize,
     };
     have_left = false;
     for x in 0..f.sb128w as usize {
         filter_plane_cols_y::<BD>(
             f,
             have_left,
-            lvl + 4 * x * 32,
+            lvl + 2 * x * 32,
             &lflvl[x].filter_y[0],
             py + x * 128,
             cmp::min(32, f.w4 - x as c_int * 32) as usize,
@@ -661,16 +662,18 @@ pub(crate) fn rav1d_loopfilter_sbrow_cols<BD: BitDepth>(
     if frame_hdr.loopfilter.level_u == 0 && frame_hdr.loopfilter.level_v == 0 {
         return;
     }
+    let uv_b4_stride = f.b4_stride as usize >> ss_hor;
     let lvl = WithOffset {
-        data: &f.lf.level,
-        offset: 4 * f.b4_stride as usize * (sby * sbsz >> ss_ver) as usize,
+        data: &f.lf.level[1],
+        offset: 2 * uv_b4_stride * (sby * sbsz >> ss_ver) as usize,
     };
     have_left = false;
     for x in 0..f.sb128w as usize {
         filter_plane_cols_uv::<BD>(
             f,
             have_left,
-            lvl + 4 * x * (32 >> ss_hor),
+            lvl + 2 * x * (32 >> ss_hor),
+            uv_b4_stride,
             &lflvl[x].filter_uv[0],
             pu + x * (128 >> ss_hor),
             pv + x * (128 >> ss_hor),
@@ -703,14 +706,14 @@ pub(crate) fn rav1d_loopfilter_sbrow_rows<BD: BitDepth>(
     let uv_endy4: c_uint = endy4.wrapping_add(ss_ver as c_uint) >> ss_ver;
 
     let lvl = WithOffset {
-        data: &f.lf.level,
-        offset: 4 * f.b4_stride as usize * (sby * sbsz) as usize,
+        data: &f.lf.level[0],
+        offset: 2 * f.b4_stride as usize * (sby * sbsz) as usize,
     };
     for x in 0..f.sb128w as usize {
         filter_plane_rows_y::<BD>(
             f,
             have_top,
-            lvl + 4 * x * 32,
+            lvl + 2 * x * 32,
             f.b4_stride as usize,
             &lflvl[x].filter_y[1],
             p[0] + 128 * x,
@@ -725,17 +728,18 @@ pub(crate) fn rav1d_loopfilter_sbrow_rows<BD: BitDepth>(
         return;
     }
 
+    let uv_b4_stride = f.b4_stride as usize >> ss_hor;
     let lvl = WithOffset {
-        data: &f.lf.level,
-        offset: 4 * f.b4_stride as usize * (sby * sbsz >> ss_ver) as usize,
+        data: &f.lf.level[1],
+        offset: 2 * uv_b4_stride * (sby * sbsz >> ss_ver) as usize,
     };
     let [_, pu, pv] = p;
     for x in 0..f.sb128w as usize {
         filter_plane_rows_uv::<BD>(
             f,
             have_top,
-            lvl + 4 * x * (32 >> ss_hor),
-            f.b4_stride as usize,
+            lvl + 2 * x * (32 >> ss_hor),
+            uv_b4_stride,
             &lflvl[x].filter_uv[1],
             pu + (x * 128 >> ss_hor),
             pv + (x * 128 >> ss_hor),

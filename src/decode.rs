@@ -4606,9 +4606,25 @@ pub(crate) fn rav1d_decode_frame_init(c: &Rav1dContext, fc: &Rav1dFrameContext) 
     f.lf.mask.clear();
     // TODO: Fallible allocation.
     f.lf.mask.resize_with(num_sb128 as usize, Default::default);
-    // over-allocate by 16 bytes since some of the SIMD implementations
+    let ss_ver = (f.cur.p.layout == Rav1dPixelLayout::I420) as usize;
+    let ss_hor = (f.cur.p.layout != Rav1dPixelLayout::I444) as usize;
+    let level_y_len = 2 * num_sb128 as usize * 32 * 32;
+    let level_uv_len = if f.cur.p.layout != Rav1dPixelLayout::I400 {
+        level_y_len >> (ss_ver + ss_hor)
+    } else {
+        0
+    };
+    // over-allocate each plane by 16 bytes since some of the SIMD implementations
     // use 16-byte loads which can over-read by up to 13 bytes.
-    f.lf.level.resize(4 * num_sb128 as usize * 32 * 32 + 16, 0); // TODO: Fallible allocation
+    f.lf.level[0].resize(level_y_len + 16, 0); // TODO: Fallible allocation
+    f.lf.level[1].resize(
+        if level_uv_len != 0 {
+            level_uv_len + 16
+        } else {
+            0
+        },
+        0,
+    ); // TODO: Fallible allocation
     if c.fc.len() > 1 {
         // TODO: Fallible allocation
         f.frame_thread

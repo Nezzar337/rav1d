@@ -512,33 +512,17 @@ fn mask_edges_chroma(
     );
 }
 
-/// Write `lvl` to the `n` 2-byte elements at `start`, `start + 4`, ...
+/// Write `lvl` to the `n` contiguous 2-byte elements starting at `start`
 /// of `level_cache`.
 #[inline(always)]
 fn set_level_row(level_cache: &DisjointMut<AlignedVec2<u8>>, start: usize, n: usize, lvl: [u8; 2]) {
     if n == 0 {
         return;
     }
-    // Bounds check the whole row once.
-    // Checked, so that the bounds check can't be passed by wrapping around.
-    let end = (n - 1)
-        .checked_mul(4)
-        .and_then(|span| span.checked_add(2))
-        .and_then(|span| start.checked_add(span));
-    assert!(end.is_some_and(|end| end <= level_cache.len()));
-    if cfg!(debug_assertions) {
-        // Check disjointness of each element in debug mode.
-        for x in 0..n {
-            let _ = &mut *level_cache.index_mut((start + 4 * x.., ..2));
-        }
-    }
-    let ptr = level_cache.as_mut_ptr();
-    for x in 0..n {
-        // SAFETY: `start + 4 * x + 2 <= end <= level_cache.len()`,
-        // and these are the same disjoint 2-byte ranges
-        // that are otherwise accessed through [`DisjointMut::index_mut`];
-        // the interleaved bytes that other threads may access are not touched.
-        unsafe { ptr.add(start + 4 * x).cast::<[u8; 2]>().write(lvl) };
+    let len = n.checked_mul(2).unwrap();
+    let mut row = level_cache.index_mut((start.., ..len));
+    for chunk in row.chunks_exact_mut(2) {
+        chunk.copy_from_slice(&lvl);
     }
 }
 
@@ -546,7 +530,7 @@ fn set_level_row(level_cache: &DisjointMut<AlignedVec2<u8>>, start: usize, n: us
 #[inline(never)]
 pub(crate) fn rav1d_create_lf_mask_intra(
     lflvl: &Av1Filter,
-    level_cache: &DisjointMut<AlignedVec2<u8>>,
+    level_cache: &[DisjointMut<AlignedVec2<u8>>; 2],
     b4_stride: ptrdiff_t,
     filter_level: &Align16<[[[u8; 2]; 8]; 4]>,
     b: Bxy,
@@ -577,8 +561,7 @@ pub(crate) fn rav1d_create_lf_mask_intra(
     if bw4 != 0 && bh4 != 0 {
         let mut level_cache_off = by * b4_stride + bx;
         for _y in 0..bh4 {
-            // `0..2` is for Y
-            set_level_row(level_cache, 4 * level_cache_off + 0, bw4, filter_level_y);
+            set_level_row(&level_cache[0], 2 * level_cache_off, bw4, filter_level_y);
             level_cache_off += b4_stride;
         }
 
@@ -608,11 +591,11 @@ pub(crate) fn rav1d_create_lf_mask_intra(
     let cbx4 = bx4 >> ss_hor;
     let cby4 = by4 >> ss_ver;
 
-    let mut level_cache_off = (by >> ss_ver) * b4_stride + (bx >> ss_hor);
+    let uv_b4_stride = b4_stride >> ss_hor;
+    let mut level_cache_off = (by >> ss_ver) * uv_b4_stride + (bx >> ss_hor);
     for _y in 0..cbh4 {
-        // `2..4` is for UV
-        set_level_row(level_cache, 4 * level_cache_off + 2, cbw4, filter_level_uv);
-        level_cache_off += b4_stride;
+        set_level_row(&level_cache[1], 2 * level_cache_off, cbw4, filter_level_uv);
+        level_cache_off += uv_b4_stride;
     }
 
     mask_edges_chroma(
@@ -633,7 +616,7 @@ pub(crate) fn rav1d_create_lf_mask_intra(
 #[inline(never)]
 pub(crate) fn rav1d_create_lf_mask_inter(
     lflvl: &Av1Filter,
-    level_cache: &DisjointMut<AlignedVec2<u8>>,
+    level_cache: &[DisjointMut<AlignedVec2<u8>>; 2],
     b4_stride: ptrdiff_t,
     filter_level: &Align16<[[[u8; 2]; 8]; 4]>,
     r#ref: usize,
@@ -669,8 +652,7 @@ pub(crate) fn rav1d_create_lf_mask_inter(
     if bw4 != 0 && bh4 != 0 {
         let mut level_cache_off = by * b4_stride + bx;
         for _y in 0..bh4 {
-            // `0..2` is for Y
-            set_level_row(level_cache, 4 * level_cache_off + 0, bw4, filter_level_y);
+            set_level_row(&level_cache[0], 2 * level_cache_off, bw4, filter_level_y);
             level_cache_off += b4_stride;
         }
 
@@ -711,11 +693,11 @@ pub(crate) fn rav1d_create_lf_mask_inter(
     let cbx4 = bx4 >> ss_hor;
     let cby4 = by4 >> ss_ver;
 
-    let mut level_cache_off = (by >> ss_ver) * b4_stride + (bx >> ss_hor);
+    let uv_b4_stride = b4_stride >> ss_hor;
+    let mut level_cache_off = (by >> ss_ver) * uv_b4_stride + (bx >> ss_hor);
     for _y in 0..cbh4 {
-        // `2..4` is for UV
-        set_level_row(level_cache, 4 * level_cache_off + 2, cbw4, filter_level_uv);
-        level_cache_off += b4_stride;
+        set_level_row(&level_cache[1], 2 * level_cache_off, cbw4, filter_level_uv);
+        level_cache_off += uv_b4_stride;
     }
 
     mask_edges_chroma(
