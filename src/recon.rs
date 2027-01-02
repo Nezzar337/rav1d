@@ -5,7 +5,6 @@ use std::hint::assert_unchecked;
 use std::ops::BitOr;
 use std::{array, cmp, ptr};
 
-use assert_matches::debug_assert_matches;
 use libc::intptr_t;
 use to_method::To as _;
 
@@ -433,69 +432,32 @@ fn get_dc_sign_ctx(tx: TxfmSize, a: &[u8], l: &[u8]) -> c_uint {
 
 /// This is used for `lo_ctx`, which is used for a lookup into `lo_cdf`.
 /// `lo_cdf` corresponds roughly to `Coeff_Base_Cdf` in the spec.
-/// `rav1d`/`dav1d` use a maximum value of 40 (for an array size of 41),
-/// whereas the spec has the array being 42 elements.
-type LoCdfIndex = InRange<usize, 0, 40>;
+/// 2D transform `base_tok_2d` index: `offset <= 21` and magnitude ctx `<= 4`.
+type LoCdf2dIndex = InRange<usize, 0, 25>;
+
+/// 1D transform `base_tok_1d` index: `offset <= 10` and magnitude ctx `<= 4`.
+type LoCdf1dIndex = InRange<usize, 0, 14>;
 
 #[inline]
-fn get_lo_ctx(
+fn get_lo_ctx_2d(
     levels: &[u8],
-    tx_class: TxClass,
     hi_mag: &mut u32,
-    ctx_offsets: Option<&[[LoCtxOffset; 32]; 32]>,
+    ctx_offsets: &[[LoCtxOffset; 32]; 32],
     x: u8,
     y: u8,
     stride: u8,
-) -> LoCdfIndex {
+) -> LoCdf2dIndex {
     let stride = stride as usize;
     let level = |y, x| levels[y * stride + x] as u32;
 
-    // Stride:
-    //  - In the `H | V` cases, `stride = 16`.
-    //  - In the `TwoD` case, `stride = 4 << slh`.
-    //    Max `slh` is `TxfmSize::S32x32 as u8`, which is 3.
-    //    Max `stride` is `4 << 3 = 32`.
-    //
-    // We access level pairs (0, 1), (0, 2), (0, 3), (0, 4), (1, 0), (1, 1), and (2, 0),
-    // which means the maximum index we access is:
-    //  - `2 * 16 + 0 = 32` in the `H | V` cases
-    //  - `2 * 32 + 0 = 64` in the `TwoD` case
-    // Therefore, the caller must ensure that `levels` has at least 33 or 65 elements.
-
-    let mut mag = level(0, 1) + level(1, 0);
-    let offset;
-    match ctx_offsets {
-        Some(ctx_offsets) => {
-            debug_assert_matches!(tx_class, TxClass::TwoD);
-            mag += level(1, 1);
-            *hi_mag = mag;
-            mag += level(0, 2) + level(2, 0);
-            offset = ctx_offsets[y as usize][x as usize].get();
-            // The type for `ctx_offsets` guarantees bounds.
-            assert!(offset <= 21); // Elided
-        }
-        None => {
-            debug_assert_matches!(tx_class, TxClass::H | TxClass::V);
-            mag += level(0, 2);
-            *hi_mag = mag;
-            mag += level(0, 3) + level(0, 4);
-            offset = 26 + if y > 1 { 10 } else { y * 5 };
-            // This follows from the definition of offset.
-            assert!(offset <= 36); // Elided
-        }
-    }
-
-    // What is the maxiumum value of `lo_ctx`, the result?
-    // The callers are using it as a lookup into `lo_cdf`, which has size 41.
-    // Can we statically prove the our return value is less than 41?
-    //
-    // In the `H | V` cases, the maximum value of `offset` is `26 + 10 = 36`.
-    // In the `TwoD` case, `offset` takes a value from `ctx_offsets`.
-    // The highest value in the underlying table is 21, and we guarantee that with types.
-    //
-    // So at this point, `offset <= 36`. However, it seems the compiler needs
-    // some help to unify the offset maxima from the branches.
-    assert!(offset <= 36); // Elided
+    // Max `stride` is `4 << 3 = 32`, max accessed index is `2 * 32 + 0 = 64`.
+    // The caller must ensure `levels` has at least 65 elements.
+    let mut mag = level(0, 1) + level(1, 0) + level(1, 1);
+    *hi_mag = mag;
+    mag += level(0, 2) + level(2, 0);
+    let offset = ctx_offsets[y as usize][x as usize].get();
+    // The type for `ctx_offsets` guarantees bounds.
+    assert!(offset <= 21); // Elided
 
     let lo_ctx = offset as usize
         + if mag > 512 {
@@ -503,10 +465,35 @@ fn get_lo_ctx(
         } else {
             // `mag <= 512` in this branch, so the maximum value is `576 >> 7 == 4`
             ((mag + 64) >> 7) as u8 as usize
-        } as usize;
+        };
 
-    // `36 + 4 == 40`.
-    LoCdfIndex::new(lo_ctx).unwrap() // Elided
+    // `21 + 4 == 25`.
+    LoCdf2dIndex::new(lo_ctx).unwrap() // Elided
+}
+
+#[inline]
+fn get_lo_ctx_1d(levels: &[u8], hi_mag: &mut u32, y: u8, stride: u8) -> LoCdf1dIndex {
+    let stride = stride as usize;
+    let level = |y, x| levels[y * stride + x] as u32;
+
+    // In the `H | V` cases, `stride = 16`, max accessed index is `2 * 16 + 0 = 32`.
+    // The caller must ensure `levels` has at least 33 elements.
+    let mut mag = level(0, 1) + level(1, 0) + level(0, 2);
+    *hi_mag = mag;
+    mag += level(0, 3) + level(0, 4);
+    let offset = if y > 1 { 10 } else { y * 5 };
+    assert!(offset <= 10); // Elided
+
+    let lo_ctx = offset as usize
+        + if mag > 512 {
+            4
+        } else {
+            // `mag <= 512` in this branch, so the maximum value is `576 >> 7 == 4`
+            ((mag + 64) >> 7) as u8 as usize
+        };
+
+    // `10 + 4 == 14`.
+    LoCdf1dIndex::new(lo_ctx).unwrap() // Elided
 }
 
 /// Set `lens[i]` bytes at `offsets[i]` of `bufs[i]` to `val`
@@ -790,7 +777,14 @@ fn decode_coefs<BD: BitDepth>(
         let eob_cdf = &mut ts_c.cdf.coef.eob_base_tok[tx_ctx];
         let hi_cdf = &mut ts_c.cdf.coef.br_tok[cmp::min(t_dim.ctx, 3) as usize][chroma];
 
-        let lo_cdf = &mut ts_c.cdf.coef.base_tok[tx_ctx];
+        enum LoCdf<'a> {
+            TwoD(&'a mut [[u16; 4]; 26]),
+            OneD(&'a mut [[u16; 4]; 15]),
+        }
+        let mut lo_cdf = match tx_class {
+            TxClass::TwoD => LoCdf::TwoD(&mut ts_c.cdf.coef.base_tok_2d[tx_ctx]),
+            TxClass::H | TxClass::V => LoCdf::OneD(&mut ts_c.cdf.coef.base_tok_1d[tx_ctx]),
+        };
         let levels = scratch.inter_intra_mut().levels_pal.levels_mut();
 
         let slw = cmp::min(t_dim.lw, TxfmSize::S32x32 as u8);
@@ -1022,11 +1016,18 @@ fn decode_coefs<BD: BitDepth>(
             // At this point, we know that `get_lo_ctx` can elide the bounds check on `level`
             // because it is statically known that `level` has at least 65 elements.
             let level = &mut levels[level_off..];
-            let lo_ctx = get_lo_ctx(level, tx_class, &mut mag, lo_ctx_offsets, x, y, stride);
-            if tx_class == TxClass::TwoD {
-                y |= x;
-            }
-            tok = rav1d_msac_decode_symbol_adapt4(&mut ts_c.msac, &mut lo_cdf[lo_ctx.get()], 3);
+            tok = match &mut lo_cdf {
+                LoCdf::TwoD(cdf) => {
+                    let lo_ctx =
+                        get_lo_ctx_2d(level, &mut mag, lo_ctx_offsets.unwrap(), x, y, stride);
+                    y |= x;
+                    rav1d_msac_decode_symbol_adapt4(&mut ts_c.msac, &mut cdf[lo_ctx.get()], 3)
+                }
+                LoCdf::OneD(cdf) => {
+                    let lo_ctx = get_lo_ctx_1d(level, &mut mag, y, stride);
+                    rav1d_msac_decode_symbol_adapt4(&mut ts_c.msac, &mut cdf[lo_ctx.get()], 3)
+                }
+            };
             if dbg {
                 println!(
                     "Post-lo_tok[{}][{}][{}][{}={}={}]: r={}",
@@ -1072,17 +1073,16 @@ fn decode_coefs<BD: BitDepth>(
             }
         }
         // dc
-        let lo_ctx = if tx_class == TxClass::TwoD {
-            0
-        } else {
-            // The caller of `get_lo_ctx` must ensure that there are at least
-            // 65 elements in level in the `TwoD` case, and 33 elements for `H | V`.
-            // The size of `levels` is 32 * 34, and we are not offsetting into it,
-            // so this is trivially true.
-            get_lo_ctx(levels, tx_class, &mut mag, lo_ctx_offsets, 0, 0, stride).get()
-        };
-        let mut dc_tok =
-            rav1d_msac_decode_symbol_adapt4(&mut ts_c.msac, &mut lo_cdf[lo_ctx], 3) as c_uint;
+        let mut dc_tok = match &mut lo_cdf {
+            LoCdf::TwoD(cdf) => rav1d_msac_decode_symbol_adapt4(&mut ts_c.msac, &mut cdf[0], 3),
+            LoCdf::OneD(cdf) => {
+                // The caller of `get_lo_ctx_1d` must ensure that there are at least
+                // 33 elements in `levels`. The size of `levels` is 32 * 34, and we are
+                // not offsetting into it, so this is trivially true.
+                let lo_ctx = get_lo_ctx_1d(levels, &mut mag, 0, stride);
+                rav1d_msac_decode_symbol_adapt4(&mut ts_c.msac, &mut cdf[lo_ctx.get()], 3)
+            }
+        } as c_uint;
         if dbg {
             println!(
                 "Post-dc_lo_tok[{}][{}][{}][{}]: r={}",
