@@ -12,7 +12,7 @@ use crate::disjoint_mut::{DisjointMut, DisjointMutArcSlice, DisjointMutGuard, Di
 use crate::env::{fix_int_mv_precision, get_gmv_2d, get_poc_diff};
 use crate::error::Rav1dResult;
 use crate::ffi_safe::FFISafe;
-use crate::include::common::intops::{apply_sign, iclip};
+use crate::include::common::intops::{apply_sign, apply_sign_bool, iclip};
 use crate::include::dav1d::headers::{
     Rav1dFrameHeader, Rav1dSequenceHeader, Rav1dWarpedMotionType,
 };
@@ -796,6 +796,14 @@ fn add_temporal_candidate_outlined(
     add_temporal_candidate(params, mvstack, cnt, rb, None);
 }
 
+#[inline]
+fn mv_apply_sign_bool(v: Mv, s: bool) -> Mv {
+    Mv {
+        y: apply_sign_bool(v.y as i32, s) as i16,
+        x: apply_sign_bool(v.x as i32, s) as i16,
+    }
+}
+
 fn add_compound_extended_candidate(
     same: &mut [RefMvsCandidate],
     same_count: &mut [usize; 4],
@@ -816,17 +824,15 @@ fn add_compound_extended_candidate(
         }
 
         let sign_bias = sign_bias[cand_ref as usize - 1];
-        let mut cand_mv = cand_b.mv.mv[n];
+        let cand_mv = cand_b.mv.mv[n];
         if cand_ref == r#ref.r#ref[0] {
             if same_count[0] < 2 {
                 same[same_count[0]].mv.mv[0] = cand_mv;
                 same_count[0] += 1;
             }
             if diff_count[1] < 2 {
-                if (sign1 ^ sign_bias) != 0 {
-                    cand_mv = -cand_mv;
-                }
-                diff[diff_count[1]].mv.mv[1] = cand_mv;
+                diff[diff_count[1]].mv.mv[1] =
+                    mv_apply_sign_bool(cand_mv, (sign1 ^ sign_bias) != 0);
                 diff_count[1] += 1;
             }
         } else if cand_ref == r#ref.r#ref[1] {
@@ -835,30 +841,20 @@ fn add_compound_extended_candidate(
                 same_count[1] += 1;
             }
             if diff_count[0] < 2 {
-                if (sign0 ^ sign_bias) != 0 {
-                    cand_mv = -cand_mv;
-                }
-                diff[diff_count[0]].mv.mv[0] = cand_mv;
+                diff[diff_count[0]].mv.mv[0] =
+                    mv_apply_sign_bool(cand_mv, (sign0 ^ sign_bias) != 0);
                 diff_count[0] += 1;
             }
         } else {
-            let i_cand_mv = -cand_mv;
-
             if diff_count[0] < 2 {
-                diff[diff_count[0]].mv.mv[0] = if (sign0 ^ sign_bias) != 0 {
-                    i_cand_mv
-                } else {
-                    cand_mv
-                };
+                diff[diff_count[0]].mv.mv[0] =
+                    mv_apply_sign_bool(cand_mv, (sign0 ^ sign_bias) != 0);
                 diff_count[0] += 1;
             }
 
             if diff_count[1] < 2 {
-                diff[diff_count[1]].mv.mv[1] = if (sign1 ^ sign_bias) != 0 {
-                    i_cand_mv
-                } else {
-                    cand_mv
-                };
+                diff[diff_count[1]].mv.mv[1] =
+                    mv_apply_sign_bool(cand_mv, (sign1 ^ sign_bias) != 0);
                 diff_count[1] += 1;
             }
         }
@@ -884,10 +880,10 @@ fn add_single_extended_candidate(
             break;
         }
 
-        let mut cand_mv = cand_b.mv.mv[n];
-        if (sign ^ sign_bias[cand_ref as usize - 1]) != 0 {
-            cand_mv = -cand_mv;
-        }
+        let cand_mv = mv_apply_sign_bool(
+            cand_b.mv.mv[n],
+            (sign ^ sign_bias[cand_ref as usize - 1]) != 0,
+        );
 
         let last = *cnt;
         let mut broke_early = false;

@@ -114,6 +114,11 @@ fn filter_8tap_mid(mid: &[[i16; MID_STRIDE]], x: usize, f: &[i8; 8]) -> FilterRe
     FilterResult { pixel }
 }
 
+fn filter_8tap_mid_rows(mid: &[&[i16; MID_STRIDE]; 8], x: usize, f: &[i8; 8]) -> FilterResult {
+    let pixel = (0..f.len()).map(|y| f[y] as i32 * mid[y][x] as i32).sum();
+    FilterResult { pixel }
+}
+
 fn filter_8tap<BD: BitDepth>(
     src: Rav1dPictureDataComponentOffset,
     x: usize,
@@ -222,47 +227,53 @@ fn put_8tap_scaled_rust<BD: BitDepth>(
 ) {
     let intermediate_bits = bd.get_intermediate_bits();
     let intermediate_rnd = (1 << intermediate_bits) >> 1;
-    let tmp_h = ((h - 1) * dy + my >> 10) + 8;
-    let mut mid = [[0i16; MID_STRIDE]; 256 + 7]; // Default::default()
+    let mut mid = [[0i16; MID_STRIDE]; 8];
+    let mut head = 0usize;
+    let mut in_y = -8isize;
+    let src_stride = src.pixel_stride::<BD>();
 
-    for y in 0..tmp_h {
-        let src = src + (y as isize - 3) * src.pixel_stride::<BD>();
-        let mut imx = mx;
-        let mut ioff = 0;
-
-        for x in 0..w {
-            let fh = get_filter(imx >> 6, w, h_filter_type);
-            mid[y][x] = match fh {
-                Some(fh) => filter_8tap::<BD>(src, ioff, fh, 1)
-                    .rnd(6 - intermediate_bits)
-                    .get(),
-                None => (*(src + ioff).index::<BD>()).as_::<i16>() << intermediate_bits,
-            };
-            imx += dx;
-            ioff += imx >> 10;
-            imx &= 0x3ff;
-        }
-    }
-    let mut mid = &mut mid[..];
     for y in 0..h {
-        let fv = get_filter(my >> 6, h, v_filter_type);
+        let src_y = (my >> 10) as isize;
+        let fv = get_filter((my & 0x3ff) >> 6, h, v_filter_type);
 
+        while in_y < src_y {
+            let src = src + (in_y + 5) * src_stride;
+            let mut imx = mx;
+            let mut ioff = 0;
+            let mid_row = &mut mid[head];
+
+            for x in 0..w {
+                let fh = get_filter(imx >> 6, w, h_filter_type);
+                mid_row[x] = match fh {
+                    Some(fh) => filter_8tap::<BD>(src, ioff, fh, 1)
+                        .rnd(6 - intermediate_bits)
+                        .get(),
+                    None => (*(src + ioff).index::<BD>()).as_::<i16>() << intermediate_bits,
+                };
+                imx += dx;
+                ioff += imx >> 10;
+                imx &= 0x3ff;
+            }
+
+            head = (head + 1) & 7;
+            in_y += 1;
+        }
+
+        let mid_rows = std::array::from_fn(|i| &mid[(head + i) & 7]);
         let dst = dst + y as isize * dst.pixel_stride::<BD>();
         let dst = &mut *dst.slice_mut::<BD>(w);
         for x in 0..w {
             dst[x] = match fv {
-                Some(fv) => filter_8tap_mid(mid, x, fv)
+                Some(fv) => filter_8tap_mid_rows(&mid_rows, x, fv)
                     .rnd(6 + intermediate_bits)
                     .clip(bd),
-                None => {
-                    bd.iclip_pixel((i32::from(mid[3][x]) + intermediate_rnd) >> intermediate_bits)
-                }
+                None => bd.iclip_pixel(
+                    (i32::from(mid_rows[3][x]) + intermediate_rnd) >> intermediate_bits,
+                ),
             };
         }
 
         my += dy;
-        mid = &mut mid[(my >> 10)..];
-        my &= 0x3ff;
     }
 }
 
@@ -343,49 +354,63 @@ fn prep_8tap_scaled_rust<BD: BitDepth>(
     bd: BD,
 ) {
     let intermediate_bits = bd.get_intermediate_bits();
-    let tmp_h = ((h - 1) * dy + my >> 10) + 8;
-    let mut mid = [[0i16; MID_STRIDE]; 256 + 7]; // Default::default()
+    let mut mid = [[0i16; MID_STRIDE]; 8];
+    let mut head = 0usize;
+    let mut in_y = -8isize;
+    let src_stride = src.pixel_stride::<BD>();
 
-    for y in 0..tmp_h {
-        let src = src + (y as isize - 3) * src.pixel_stride::<BD>();
-        let mut imx = mx;
-        let mut ioff = 0;
-        for x in 0..w {
-            let fh = get_filter(imx >> 6, w, h_filter_type);
-            mid[y][x] = match fh {
-                Some(fh) => filter_8tap::<BD>(src, ioff, fh, 1)
-                    .rnd(6 - intermediate_bits)
-                    .get(),
-                None => (*(src + ioff).index::<BD>()).as_::<i16>() << intermediate_bits,
-            };
-            imx += dx;
-            ioff += imx >> 10;
-            imx &= 0x3ff;
-        }
-    }
-
-    let mut mid = &mut mid[..];
     for y in 0..h {
+        let src_y = (my >> 10) as isize;
+        let fv = get_filter((my & 0x3ff) >> 6, h, v_filter_type);
+
+        while in_y < src_y {
+            let src = src + (in_y + 5) * src_stride;
+            let mut imx = mx;
+            let mut ioff = 0;
+            let mid_row = &mut mid[head];
+            for x in 0..w {
+                let fh = get_filter(imx >> 6, w, h_filter_type);
+                mid_row[x] = match fh {
+                    Some(fh) => filter_8tap::<BD>(src, ioff, fh, 1)
+                        .rnd(6 - intermediate_bits)
+                        .get(),
+                    None => (*(src + ioff).index::<BD>()).as_::<i16>() << intermediate_bits,
+                };
+                imx += dx;
+                ioff += imx >> 10;
+                imx &= 0x3ff;
+            }
+            head = (head + 1) & 7;
+            in_y += 1;
+        }
+
+        let mid_rows = std::array::from_fn(|i| &mid[(head + i) & 7]);
         let tmp = &mut tmp[y * w..][..w];
-        let fv = get_filter(my >> 6, h, v_filter_type);
         for x in 0..w {
             tmp[x] = match fv {
-                Some(fv) => filter_8tap_mid(mid, x, fv).rnd(6),
+                Some(fv) => filter_8tap_mid_rows(&mid_rows, x, fv).rnd(6),
                 None => FilterResult {
-                    pixel: mid[3][x].into(),
+                    pixel: mid_rows[3][x].into(),
                 },
             }
             .sub_prep_bias::<BD>()
         }
         my += dy;
-        mid = &mut mid[(my >> 10)..];
-        my &= 0x3ff;
     }
 }
 
 fn filter_bilin_mid(mid: &[[i16; MID_STRIDE]], x: usize, mxy: usize) -> FilterResult {
-    let x0 = mid[0][x] as i32;
-    let x1 = mid[1][x] as i32;
+    filter_bilin_mid2(&mid[0], &mid[1], x, mxy)
+}
+
+fn filter_bilin_mid2(
+    mid0: &[i16; MID_STRIDE],
+    mid1: &[i16; MID_STRIDE],
+    x: usize,
+    mxy: usize,
+) -> FilterResult {
+    let x0 = mid0[x] as i32;
+    let x1 = mid1[x] as i32;
     let pixel = 16 * x0 + mxy as i32 * (x1 - x0);
     FilterResult { pixel }
 }
@@ -478,36 +503,48 @@ fn put_bilin_scaled_rust<BD: BitDepth>(
     bd: BD,
 ) {
     let intermediate_bits = bd.get_intermediate_bits();
-    let tmp_h = ((h - 1) * dy + my >> 10) + 2;
-    let mut mid = [[0i16; MID_STRIDE]; 256 + 1];
+    let mut mid = [[0i16; MID_STRIDE]; 2];
+    let mut head = 0usize;
+    let mut in_y = -2isize;
+    let src_stride = src.pixel_stride::<BD>();
 
-    for y in 0..tmp_h {
-        let src = src + y as isize * src.pixel_stride::<BD>();
-        let mut imx = mx;
-        let mut ioff = 0;
-
-        for x in 0..w {
-            mid[y][x] = filter_bilin::<BD>(src, ioff, imx >> 6, 1)
-                .rnd(4 - intermediate_bits)
-                .get();
-            imx += dx;
-            ioff += imx >> 10;
-            imx &= 0x3ff;
-        }
-    }
-    let mut mid = &mut mid[..];
     for y in 0..h {
+        let src_y = (my >> 10) as isize;
+        let mxy = (my & 0x3ff) >> 6;
+
+        while in_y < src_y {
+            let src = src + (in_y + 2) * src_stride;
+            let mut imx = mx;
+            let mut ioff = 0;
+            let mid_row = &mut mid[head];
+
+            for x in 0..w {
+                mid_row[x] = filter_bilin::<BD>(src, ioff, imx >> 6, 1)
+                    .rnd(4 - intermediate_bits)
+                    .get();
+                imx += dx;
+                ioff += imx >> 10;
+                imx &= 0x3ff;
+            }
+
+            head ^= 1;
+            in_y += 1;
+        }
+
+        let (mid0, mid1) = if head == 0 {
+            (&mid[0], &mid[1])
+        } else {
+            (&mid[1], &mid[0])
+        };
         let dst = dst + y as isize * dst.pixel_stride::<BD>();
         let dst = &mut *dst.slice_mut::<BD>(w);
         for x in 0..w {
-            dst[x] = filter_bilin_mid(mid, x, my >> 6)
+            dst[x] = filter_bilin_mid2(mid0, mid1, x, mxy)
                 .rnd(4 + intermediate_bits)
                 .clip(bd)
         }
 
         my += dy;
-        mid = &mut mid[(my >> 10)..];
-        my &= 0x3ff;
     }
 }
 
@@ -580,35 +617,47 @@ fn prep_bilin_scaled_rust<BD: BitDepth>(
     bd: BD,
 ) {
     let intermediate_bits = bd.get_intermediate_bits();
-    let tmp_h = ((h - 1) * dy + my >> 10) + 2;
-    let mut mid = [[0i16; MID_STRIDE]; 256 + 1];
+    let mut mid = [[0i16; MID_STRIDE]; 2];
+    let mut head = 0usize;
+    let mut in_y = -2isize;
+    let src_stride = src.pixel_stride::<BD>();
 
-    for y in 0..tmp_h {
-        let src = src + y as isize * src.pixel_stride::<BD>();
-        let mut imx = mx;
-        let mut ioff = 0;
-
-        for x in 0..w {
-            mid[y][x] = filter_bilin::<BD>(src, ioff, imx >> 6, 1)
-                .rnd(4 - intermediate_bits)
-                .get();
-            imx += dx;
-            ioff += imx >> 10;
-            imx &= 0x3ff;
-        }
-    }
-    let mut mid = &mut mid[..];
     for y in 0..h {
+        let src_y = (my >> 10) as isize;
+        let mxy = (my & 0x3ff) >> 6;
+
+        while in_y < src_y {
+            let src = src + (in_y + 2) * src_stride;
+            let mut imx = mx;
+            let mut ioff = 0;
+            let mid_row = &mut mid[head];
+
+            for x in 0..w {
+                mid_row[x] = filter_bilin::<BD>(src, ioff, imx >> 6, 1)
+                    .rnd(4 - intermediate_bits)
+                    .get();
+                imx += dx;
+                ioff += imx >> 10;
+                imx &= 0x3ff;
+            }
+
+            head ^= 1;
+            in_y += 1;
+        }
+
+        let (mid0, mid1) = if head == 0 {
+            (&mid[0], &mid[1])
+        } else {
+            (&mid[1], &mid[0])
+        };
         let tmp = &mut tmp[y * w..][..w];
         for x in 0..w {
-            tmp[x] = filter_bilin_mid(mid, x, my >> 6)
+            tmp[x] = filter_bilin_mid2(mid0, mid1, x, mxy)
                 .rnd(4)
                 .sub_prep_bias::<BD>()
         }
 
         my += dy;
-        mid = &mut mid[(my >> 10)..];
-        my &= 0x3ff;
     }
 }
 

@@ -27,7 +27,7 @@ use crate::error::{Rav1dError, Rav1dResult};
 use crate::extensions::OptionError as _;
 use crate::include::common::attributes::ctz;
 use crate::include::common::bitdepth::BPC;
-use crate::include::common::intops::{apply_sign64, clip, clip_u8, iclip};
+use crate::include::common::intops::{apply_sign64, apply_sign_bool, clip, clip_u8, iclip};
 use crate::include::dav1d::headers::{
     Rav1dFilterMode, Rav1dFrameHeader, Rav1dFrameHeaderTiling, Rav1dPixelLayout,
     Rav1dRestorationType, Rav1dSequenceHeader, Rav1dTxfmMode, Rav1dWarpedMotionParams,
@@ -73,8 +73,8 @@ use crate::relaxed_atomic::RelaxedAtomic;
 use crate::tables::{
     CFL_ALLOWED_MASK, DAV1D_AL_PART_CTX, DAV1D_BLOCK_SIZES, DAV1D_COMP_INTER_PRED_MODES,
     DAV1D_FILTER_2D, DAV1D_FILTER_DIR, DAV1D_INTRA_MODE_CONTEXT, DAV1D_MAX_TXFM_SIZE_FOR_BS,
-    DAV1D_PARTITION_TYPE_COUNT, DAV1D_SGR_PARAMS, DAV1D_TXFM_DIMENSIONS, DAV1D_WEDGE_CTX_LUT,
-    DAV1D_YMODE_SIZE_CONTEXT, INTERINTRA_ALLOWED_MASK, WEDGE_ALLOWED_MASK,
+    DAV1D_PAL_IDX_LUT, DAV1D_PARTITION_TYPE_COUNT, DAV1D_SGR_PARAMS, DAV1D_TXFM_DIMENSIONS,
+    DAV1D_WEDGE_CTX_LUT, DAV1D_YMODE_SIZE_CONTEXT, INTERINTRA_ALLOWED_MASK, WEDGE_ALLOWED_MASK,
 };
 use crate::thread_task::{
     rav1d_task_create_tile_sbrow, rav1d_task_frame_init, FRAME_ERROR, TILE_ERROR,
@@ -158,11 +158,7 @@ fn read_mv_component_diff(
 
     let diff = ((up << 3 | (fp as u32) << 1 | hp) + 1) as c_int;
 
-    if sign {
-        -diff
-    } else {
-        diff
-    }
+    apply_sign_bool(diff, sign)
 }
 
 fn read_mv_residual(ts_c: &mut Rav1dTileStateContext, ref_mv: &mut Mv, mv_prec: i32) {
@@ -556,28 +552,10 @@ fn findoddzero(buf: &[u8]) -> bool {
 }
 
 #[inline]
-fn resolve_pal_color(color_idx: u8, p: &[u8; 3], prio_count: u8, mask: u8) -> u8 {
-    if color_idx < prio_count {
-        return p[color_idx as usize];
-    }
-    let mut rank = (color_idx - prio_count) + (mask & 1);
-    rank += ((mask >> 1) & 1) & (rank > 0) as u8;
-    // Unset-bit positions minus their ranks, packed in 2-bit fields.
-    // Mask bits 0 and 1 are cleared and compensated in rank.
-    // At most three priority colors keep each offset within 0..3.
-    const FREE_OFFSETS2: [u8; 114] = [
-        0x00, 0x00, 0x50, 0x15, 0x40, 0x15, 0xa0, 0x0a, 0x00, 0x15, 0x90, 0x0a, 0x80, 0x0a, 0xf0,
-        0x03, 0x00, 0x14, 0x50, 0x0a, 0x40, 0x0a, 0xe0, 0x03, 0x00, 0x0a, 0xd0, 0x03, 0xc0, 0x03,
-        0x00, 0x00, 0x00, 0x10, 0x50, 0x09, 0x40, 0x09, 0xa0, 0x03, 0x00, 0x09, 0x90, 0x03, 0x80,
-        0x03, 0x00, 0x00, 0x00, 0x08, 0x50, 0x03, 0x40, 0x03, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x50, 0x05, 0x40, 0x05, 0xa0, 0x02, 0x00, 0x05, 0x90,
-        0x02, 0x80, 0x02, 0x00, 0x00, 0x00, 0x04, 0x50, 0x02, 0x40, 0x02, 0x00, 0x00, 0x00, 0x02,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x50, 0x01, 0x40, 0x01, 0x00, 0x00, 0x00,
-        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    ];
-    let byte_idx = (2 * (mask >> 2) + (rank >> 2)) as usize;
-    debug_assert!(byte_idx < FREE_OFFSETS2.len());
-    rank + ((FREE_OFFSETS2[byte_idx] >> (2 * (rank & 3))) & 3)
+fn pal_color_order(t: u8, l: u8, tl: u8) -> u32 {
+    let p = DAV1D_PAL_IDX_LUT[(t as usize) * 8 + l as usize] as usize;
+    let off = 64 + (p * 8 + tl as usize) * 3;
+    u32::from_le_bytes(DAV1D_PAL_IDX_LUT[off..][..4].try_into().unwrap())
 }
 
 fn read_pal_indices(
@@ -636,59 +614,46 @@ fn read_pal_indices(
     } else {
         let _ = scratch_pal;
         let use_adapt4 = pal_sz <= 4;
-        for i in 1..4 * (w4 + h4) - 1 {
+        let w = w4 * 4;
+        let h = h4 * 4;
+        let mut decode_px = |ctx: usize, order: u32| -> u8 {
+            let color_idx = if use_adapt4 {
+                rav1d_msac_decode_symbol_adapt4(&mut ts_c.msac, &mut color_map_cdf[ctx], pal_sz - 1)
+            } else {
+                rav1d_msac_decode_symbol_adapt8(&mut ts_c.msac, &mut color_map_cdf[ctx], pal_sz - 1)
+            };
+            ((order >> (3 * color_idx)) & 7) as u8
+        };
+        for i in 1..w + h - 1 {
             // top/left-to-bottom/right diagonals ("wave-front")
-            let first = cmp::min(i, w4 * 4 - 1);
-            let last = (i + 1).checked_sub(h4 * 4).unwrap_or(0);
-            let mut have_top = i > first;
-            let mut offset = first + (i - first) * stride;
-            for j in (last..=first).rev() {
-                let have_left = j > 0;
-                let (ctx, prio_count, p, mask) = if !have_left {
-                    let v = pal_tmp[offset - stride];
-                    (0usize, 1u8, [v, 0, 0], 1u8 << v)
-                } else if !have_top {
-                    let v = pal_tmp[offset - 1];
-                    (0usize, 1u8, [v, 0, 0], 1u8 << v)
-                } else {
-                    let l = pal_tmp[offset - 1];
-                    let tp = pal_tmp[offset - stride];
-                    let tl = pal_tmp[offset - (stride + 1)];
-                    let same_t_l = tp == l;
-                    let same_t_tl = tp == tl;
-                    let same_l_tl = l == tl;
-                    if same_t_l && same_t_tl {
-                        (4usize, 1u8, [tp, 0, 0], 1u8 << tp)
-                    } else if same_t_l {
-                        (3usize, 2u8, [tp, tl, 0], (1u8 << tp) | (1u8 << tl))
-                    } else if same_t_tl || same_l_tl {
-                        let p1 = if same_t_tl { l } else { tp };
-                        (2usize, 2u8, [tl, p1, 0], (1u8 << tl) | (1u8 << p1))
-                    } else {
-                        (
-                            1usize,
-                            3u8,
-                            [cmp::min(tp, l), cmp::max(tp, l), tl],
-                            (1u8 << tp) | (1u8 << l) | (1u8 << tl),
-                        )
-                    }
-                };
-                let color_idx = if use_adapt4 {
-                    rav1d_msac_decode_symbol_adapt4(
-                        &mut ts_c.msac,
-                        &mut color_map_cdf[ctx],
-                        pal_sz - 1,
-                    )
-                } else {
-                    rav1d_msac_decode_symbol_adapt8(
-                        &mut ts_c.msac,
-                        &mut color_map_cdf[ctx],
-                        pal_sz - 1,
-                    )
-                };
-                pal_tmp[offset] = resolve_pal_color(color_idx, &p, prio_count, mask);
-                have_top = true;
+            let mut j = cmp::min(i, w - 1);
+            let last = (i + 1).saturating_sub(h);
+            let mut offset = j + (i - j) * stride;
+            if i == j {
+                // top edge
+                let l = pal_tmp[offset - 1];
+                pal_tmp[offset] = decode_px(0, pal_color_order(l, l, l));
+                j -= 1;
                 offset = offset.wrapping_add(stride - 1);
+            }
+            let end = cmp::max(last, 1);
+            while j >= end {
+                let l = pal_tmp[offset - 1];
+                let tp = pal_tmp[offset - stride];
+                let tl = pal_tmp[offset - (stride + 1)];
+                // 1: all colors distinct
+                // 2: tl == tp || tl == l
+                // 3: tp == l && l != tl
+                // 4: all colors equal
+                let ctx = 1 + 2 * (tp == l) as usize + (tl == tp || tl == l) as usize;
+                pal_tmp[offset] = decode_px(ctx, pal_color_order(tp, l, tl));
+                j -= 1;
+                offset = offset.wrapping_add(stride - 1);
+            }
+            if last == 0 {
+                // left edge
+                let tp = pal_tmp[offset - stride];
+                pal_tmp[offset] = decode_px(0, pal_color_order(tp, tp, tp));
             }
         }
     }
@@ -1570,9 +1535,8 @@ fn decode_b_first_pass(
                     (rav1d_msac_decode_bools(&mut ts_c.msac, n_bits) + 1 + (1 << n_bits)) as c_int;
             }
             if delta_q != 0 {
-                if rav1d_msac_decode_bool_equi(&mut ts_c.msac) {
-                    delta_q = -delta_q;
-                }
+                let sign = rav1d_msac_decode_bool_equi(&mut ts_c.msac);
+                delta_q = apply_sign_bool(delta_q, sign);
                 delta_q *= 1 << frame_hdr.delta.q.res_log2;
             }
             let last_qidx = clip(ts.last_qidx.get() as c_int + delta_q, 1, 255);
@@ -1610,9 +1574,8 @@ fn decode_b_first_pass(
                             + (1 << n_bits)) as c_int;
                     }
                     if delta_lf != 0 {
-                        if rav1d_msac_decode_bool_equi(&mut ts_c.msac) {
-                            delta_lf = -delta_lf;
-                        }
+                        let sign = rav1d_msac_decode_bool_equi(&mut ts_c.msac);
+                        delta_lf = apply_sign_bool(delta_lf, sign);
                         delta_lf *= 1 << frame_hdr.delta.lf.res_log2;
                     }
                     last_delta_lf[i] = clip(last_delta_lf[i] as c_int + delta_lf, -63, 63);
@@ -1738,11 +1701,7 @@ fn decode_b_first_pass(
                         15,
                     ) as i8
                         + 1;
-                    if sign_uv[i] == 1 {
-                        -cfl_alpha
-                    } else {
-                        cfl_alpha
-                    }
+                    apply_sign_bool(cfl_alpha as c_int, sign_uv[i] & 1 != 0) as i8
                 });
                 if debug_block_info!(f, t.b) {
                     println!(

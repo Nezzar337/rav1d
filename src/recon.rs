@@ -16,7 +16,7 @@ use crate::env::get_uv_inter_txtp;
 use crate::in_range::InRange;
 use crate::include::common::bitdepth::{AsPrimitive, BitDepth, ToPrimitive, BPC};
 use crate::include::common::dump::{ac_dump, coef_dump, hex_dump, hex_dump_pic};
-use crate::include::common::intops::{apply_sign64, clip, ulog2};
+use crate::include::common::intops::{apply_sign64, apply_sign_bool, clip, ulog2};
 use crate::include::dav1d::dav1d::Rav1dInloopFilterType;
 use crate::include::dav1d::headers::{
     Rav1dPixelLayout, Rav1dPixelLayoutSubSampled, Rav1dWarpedMotionParams, Rav1dWarpedMotionType,
@@ -1222,7 +1222,7 @@ fn decode_coefs<BD: BitDepth>(
             cul_level = dc_tok;
             dc_dq >>= dq_shift;
             dc_dq = cmp::min(dc_dq, cf_max + dc_sign);
-            cf.set(0, if dc_sign != 0 { -dc_dq } else { dc_dq });
+            cf.set(0, apply_sign_bool(dc_dq, dc_sign != 0));
 
             ac = if rc != 0 { Some(Ac::Qm(qm_tbl)) } else { None };
         } else {
@@ -1248,7 +1248,7 @@ fn decode_coefs<BD: BitDepth>(
                 assert!(dc_dq <= cf_max);
             }
             cul_level = dc_tok;
-            cf.set(0, if dc_sign != 0 { -dc_dq } else { dc_dq });
+            cf.set(0, apply_sign_bool(dc_dq, dc_sign != 0));
 
             ac = if rc != 0 { Some(Ac::NoQm) } else { None };
         }
@@ -1293,7 +1293,7 @@ fn decode_coefs<BD: BitDepth>(
                 cul_level = cul_level.wrapping_add(tok);
                 dq >>= dq_shift;
                 dq_sat = cmp::min(dq as c_int, cf_max + sign as i32);
-                cf.set(rc, if sign { -dq_sat } else { dq_sat });
+                cf.set(rc, apply_sign_bool(dq_sat, sign));
 
                 rc = rc_tok & 0x3ff;
                 if !(rc != 0) {
@@ -1338,7 +1338,7 @@ fn decode_coefs<BD: BitDepth>(
                     debug_assert!(dq <= cf_max);
                 }
                 cul_level = cul_level.wrapping_add(tok);
-                cf.set(rc, if sign != 0 { -dq } else { dq });
+                cf.set(rc, apply_sign_bool(dq, sign != 0));
 
                 rc = rc_tok & 0x3ff; // next non-zero `rc`, zero if `eob`
                 if !(rc != 0) {
@@ -4493,8 +4493,9 @@ pub(crate) fn rav1d_read_pal_uv<BD: BitDepth>(
         let max = (1 << f.cur.p.bpc) - 1;
         for pal in &mut pal[1..] {
             let mut delta = rav1d_msac_decode_bools(&mut ts_c.msac, bits) as i16;
-            if delta != 0 && rav1d_msac_decode_bool_equi(&mut ts_c.msac) {
-                delta = -delta;
+            if delta != 0 {
+                let sign = rav1d_msac_decode_bool_equi(&mut ts_c.msac);
+                delta = apply_sign_bool(delta as c_int, sign) as i16;
             }
             prev = (prev as i16 + delta) as u16 & max;
             *pal = prev.as_::<BD::Pixel>();

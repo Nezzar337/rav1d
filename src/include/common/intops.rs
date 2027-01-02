@@ -61,6 +61,12 @@ pub fn apply_sign64(v: c_int, s: i64) -> c_int {
 }
 
 #[inline]
+pub fn apply_sign_bool(v: c_int, s: bool) -> c_int {
+    let s = s as c_int;
+    v.wrapping_sub(s) ^ s.wrapping_neg()
+}
+
+#[inline]
 pub fn ulog2(v: c_uint) -> c_int {
     return 31 - clz(v);
 }
