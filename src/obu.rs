@@ -581,6 +581,9 @@ fn parse_frame_size(
                     .size;
                 let width1 = ref_size.width[1];
                 let height = ref_size.height;
+                if width1 > seqhdr.max_width || height > seqhdr.max_height {
+                    return Err(Rav1dError::OutOfRange);
+                }
                 let render_width = ref_size.render_width;
                 let render_height = ref_size.render_height;
                 let enabled = seqhdr.super_res != 0 && gb.get_bit();
